@@ -341,11 +341,35 @@ public closed class ClangCollector
     };
 
     /// <summary>
-    /// 函数名是否符合当前限定的导出前缀。
+    /// 函数名是否符合当前限定的导出前缀，或是逐个登记的额外导出名。
     /// </summary>
+    /// <remarks>
+    /// 部分导出（例如 Qt 的 <c>qt_shim_disconnect</c>）不使用类前缀，只能按完整名放行；
+    /// 它们与转换头里的内部函数不会重名，因此逐个登记即可，不会放宽成「什么都收」。
+    /// </remarks>
     private static bool IsAcceptedName(CXCursor cursor)
-        => ExportNamePrefix is not { Length: > 0 } prefix
-            || cursor.Spelling.ToString().StartsWith(prefix, StringComparison.Ordinal);
+    {
+        string name = cursor.Spelling.ToString();
+        if (AdditionalExportNames.Contains(name))
+            return true;
+
+        return ExportNamePrefix is not { Length: > 0 } prefix
+            || name.StartsWith(prefix, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 除导出前缀之外还要接受的完整导出名。
+    /// </summary>
+    internal static IReadOnlySet<string> AdditionalExportNames { get; set; } = new HashSet<string>(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 类型声明连到自身底层类型，剥离 typedef、elaborated、attributed 与 paren 语法糖。
+    /// </summary>
+    /// <remarks>
+    /// 与 <see cref="CBindingGenerator"/> 内部的剥糖逻辑同义：那侧的实现挂在生成器实例上，
+    /// 这里供 <see cref="CBindingGenerator"/> 之前的预处理（例如收集句柄释放函数的形参类型）使用。
+    /// </remarks>
+    protected static CXType UnwrapType(CXType type) => Peel(type);
 
     /// <summary>
     /// 顶层的可取值常量：<c>const</c> 限定的变量声明，以及枚举项。

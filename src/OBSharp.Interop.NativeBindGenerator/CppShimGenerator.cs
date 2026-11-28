@@ -119,8 +119,12 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
     {
         LibClangLoader.Ensure();
 
-        // 只按 shim 导出前缀识别函数，避免转换工具头文件里的内部 extern "C" 函数被误收集
+        // 只按 shim 导出前缀识别函数，避免转换工具头文件里的内部 extern "C" 函数被误收集；
+        // Qt 级别的公共导出（如断开连接函数）不带类前缀，按完整名单独放行
         ExportNamePrefix = ShimOptions.ExportPrefix;
+        AdditionalExportNames = (ShimOptions as QTShimGeneratorOptions)?.DisconnectFunctionName is { Length: > 0 } disconnect
+            ? new HashSet<string>(StringComparer.Ordinal) { disconnect }
+            : new HashSet<string>(StringComparer.Ordinal);
 
         // shim 头文件 include 了用户头文件、标准库与转换头；
         // 常量只应从这两类头文件收集，否则会混入标准库的上千个常量

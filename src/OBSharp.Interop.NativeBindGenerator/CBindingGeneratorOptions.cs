@@ -147,6 +147,16 @@ public sealed class CBindingGeneratorOptions
     public string DefaultNativeMethodsClassName { get; set; } = "NativeMethods";
 
     /// <summary>
+    /// 断开并释放连接句柄的原生函数名（Qt 信号连接的 <c>qt_shim_disconnect</c>）。
+    /// </summary>
+    /// <remarks>
+    /// 连接句柄的 <c>ReleaseHandle</c> 必须调用它断开原生连接，否则连接会一直挂着、上下文也无法回收。
+    /// 形参是同一连接句柄的不透明指针；库名与其它导出相同，由符号清单决定。
+    /// 为空时连接句柄的 <c>ReleaseHandle</c> 只释放上下文、不主动断开原生连接。
+    /// </remarks>
+    public string? DisconnectFunctionName { get; set; } = "qt_shim_disconnect";
+
+    /// <summary>
     /// C# 关键字列表，用于避免生成的类型或成员名称与关键字冲突。
     /// </summary>
     public IReadOnlyList<string> Keywords { get; } =

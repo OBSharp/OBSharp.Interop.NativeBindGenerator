@@ -198,6 +198,20 @@ NativeBindGenerator qt \
 
 该模式会对 Qt 类型做专门处理，包括将信号转换为 `connect` 导出、通过 `deleteLater` 释放 `QObject`，以及在适用时转换 `QString` 与 UTF-8 字符串（可用 `--no-use-delete-later` 关闭 `deleteLater`）。请确保 Clang 参数与项目使用的 Qt 版本及构建配置一致。
 
+#### 信号连接的托管形态
+
+每个信号生成一个托管方法，接收 `Action`（无参信号用 `global::System.Action`），返回连接句柄：
+
+```csharp
+public QtShimConnection ConnectStateChanged(global::System.Action<int, int> callback);
+```
+
+- 连接句柄是 `SafeHandle` 派生类，`ReleaseHandle` 先调用断开函数（默认 `qt_shim_disconnect`，可用 `--disconnect-function-name` 指定），再解除回调上下文的固定；显式 `Dispose` 立即断开，忘记时由终结器兜底。
+- 回调上下文随连接句柄存活到连接释放为止：`qt_shim_disconnect` 的导入声明写在句柄类的 `partial` 分片里，形参按 `nint` 声明，与 `ReleaseHandle` 手里的 `handle` 值一致。
+- 回调在原生栈上同步执行，托管异常既不会抛回原生代码，也不会被静默吞掉：转发函数捕获后交给 `AppDomain.UnhandledException`，由进程兜底处理。
+- 同一宿主上的每条连接各自生成独立的文件级上下文类型（`file sealed class _<句柄><方法>Context`），追加在该宿主首个生成文件的末尾。
+
+
 ## 生成器选项
 
 | 选项 | 默认值 | 说明 |

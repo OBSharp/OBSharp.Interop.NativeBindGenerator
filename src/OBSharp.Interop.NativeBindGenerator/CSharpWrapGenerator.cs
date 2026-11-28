@@ -55,9 +55,21 @@ public sealed class CSharpWrapGenerator(CSharpWrapGeneratorOptions options)
     }
 
     /// <summary>
-    /// 把宿主的全部封装成员按 <see cref="CSharpWrapGeneratorOptions.MethodsPerFile"/> 拆分写盘。
+    /// 把宿主的全部封装成员按 <see cref="CSharpWrapGeneratorOptions.MethodsPerFile"/> 拆分写盘；
+    /// 文件级辅助声明（例如信号连接的回调上下文 <c>file</c> 类型）只追加到<strong>首个</strong>文件的类定义之后。
     /// </summary>
-    public void WriteHostFiles(string hostName, WrapHostKind kind, IReadOnlyList<string> members)
+    /// <param name="hostName">宿主类型名。</param>
+    /// <param name="kind">宿主形态。</param>
+    /// <param name="members">封装成员源码。</param>
+    /// <param name="fileScopedDeclarations">
+    /// 需要与宿主同文件、写在宿主声明之后（<c>file</c> 类型只能出现在文件顶层）的声明；
+    /// 为空或为 null 时与逐个写成员的行为一致。
+    /// </param>
+    public void WriteHostFiles(
+        string hostName,
+        WrapHostKind kind,
+        IReadOnlyList<string> members,
+        IReadOnlyList<string>? fileScopedDeclarations = null)
     {
         if (members.Count is 0)
             return;
@@ -82,6 +94,19 @@ public sealed class CSharpWrapGenerator(CSharpWrapGeneratorOptions options)
 
             file.WriteLine();
             file.Write("}");
+
+            // 文件级辅助声明必须在宿主声明的大括号之外：file 类型只能站在命名空间下，
+            // 落在类型内部会被编译器拒绝（CS9054）
+            if (part is 1 && fileScopedDeclarations is { Count: > 0 })
+            {
+                foreach (string declaration in fileScopedDeclarations)
+                {
+                    file.WriteLine();
+                    file.WriteLine();
+                    file.Write(Normalize(declaration));
+                }
+            }
+
             WriteFile($"{hostName}.g.{part}.cs", file.ToString());
         }
     }
@@ -279,6 +304,7 @@ public sealed class CSharpWrapGenerator(CSharpWrapGeneratorOptions options)
         {
             WrapHostKind.Struct => $"public unsafe partial struct {hostName}",
             WrapHostKind.NativeMethods => $"public static unsafe partial class {hostName}",
+            WrapHostKind.HandleAlt => $"public unsafe partial class {hostName}",
             _ => $"public unsafe partial class {hostName}",
         };
 

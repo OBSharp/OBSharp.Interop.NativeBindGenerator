@@ -59,6 +59,9 @@ public class QtCommand : GenerationCommand
         {
             CBindingGeneratorOptions bindingOptions = BuildBindingOptions(
                 manifest.Exists ? manifest : null);
+
+            // 连接句柄的 ReleaseHandle 需要断开原生连接；函数名由 Qt 流程给出，随原生产物一起确定
+            bindingOptions.DisconnectFunctionName = DisconnectFunctionName;
             new CBindingGenerator(bindingOptions).Invoke(unit);
         }
         finally

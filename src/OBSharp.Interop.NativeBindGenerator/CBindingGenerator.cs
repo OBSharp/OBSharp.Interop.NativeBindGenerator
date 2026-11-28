@@ -36,10 +36,53 @@ public sealed class CBindingGenerator(CBindingGeneratorOptions options) : ClangC
     private readonly Dictionary<string, string> _libraryBySymbol = [with(StringComparer.Ordinal)];
     private readonly List<ConstantInfo> _constants = [];
     private readonly HashSet<string> _constantNames = [with(StringComparer.Ordinal)];
+
+    /// <summary>
+    /// 与宿主成员一同生成的「文件级」辅助定义（例如信号连接的回调上下文类型），键为「宿主名 + 类型名」。
+    /// </summary>
+    /// <remarks>
+    /// 只写进宿主的首个文件：一个文件里可见就够用，多分片写会重复定义。
+    /// </remarks>
+    private readonly Dictionary<(string Host, string TypeName), string> _fileScopedDeclarations = [];
     private HostInfo? _nativeMethodsHost;
     private CSharpWrapGenerator? _wrap;
     private string? _currentFunction;
     private int _anonymousCounter;
+
+    /// <summary>
+    /// 由函数声明签名里出现的不透明记录（句柄宿主）派生的托管包装类型：键为规范声明游标哈希。
+    /// </summary>
+    /// <remarks>
+    /// 这些记录并非在头文件里以「<c>T*</c> 对象指针」的形式出现，而是由 shim 的函数签名（例如
+    /// Qt 信号连接导出的 <c>qt_shim_connection*</c> 返回值）引入，因此无法由 <see cref="MapType"/>
+    /// 按语法位置推导，需要在分析函数之前优先登记为句柄宿主。
+    /// </remarks>
+    private readonly Dictionary<uint, WrapperType> _wrapperTypes = [];
+
+    /// <summary>
+    /// 信号连接导出（返回句柄、接收回调与用户数据的函数）识别结果：键为原生符号名。
+    /// </summary>
+    /// <remarks>
+    /// 键不能取游标哈希：同一声明在不同阶段经由不同的游标描述符取出时哈希并不一致，
+    /// 识别结果与分析阶段就对不上；原生符号名在同一次生成里唯一且稳定。
+    /// </remarks>
+    private readonly Dictionary<string, ConnectionExport> _connectionExports = [with(StringComparer.Ordinal)];
+
+    /// <summary>
+    /// 需要用断开函数导入声明的连接句柄类名集合（导出名），导入写进该类的 <c>partial</c> 分片。
+    /// </summary>
+    private readonly HashSet<string> connectionsNeedingDisconnect = [with(StringComparer.Ordinal)];
+
+    /// <summary>
+    /// 连接句柄类名 → 导入方法名 → 导入声明源码。
+    /// </summary>
+    private readonly Dictionary<string, Dictionary<string, string>> _connectionHandleImports = [with(StringComparer.Ordinal)];
+
+    /// <summary>
+    /// 连接句柄的断开函数（分析阶段解析出的 <c>qt_shim_disconnect</c> 等）：连接封装的
+    /// <c>ReleaseHandle</c> 要调用它的导入声明。键为原生符号名，因为同一句柄的多个释放函数都可能被登记。
+    /// </summary>
+    private readonly Dictionary<string, FunctionInfo> connectionDisconnectFunctions = [with(StringComparer.Ordinal)];
 
     /// <summary>
     /// 解析已构建的翻译单元并输出绑定。
@@ -59,6 +102,13 @@ public sealed class CBindingGenerator(CBindingGeneratorOptions options) : ClangC
             .Where(function => _functionNames.Add(function.Spelling.ToString()))];
 
         ScanHandleFunctions(functions);
+        DiscoverWrapperTypes(functions);
+
+        // 必须先于 ProcessTypes：连接导出的返回类型按宿主登记后会映射成托管句柄，
+        // 而返回 SafeHandle 的导入声明由 .NET 内置的 SafeHandleMarshaller<T>.ManagedToUnmanagedOut
+        // 处理，该含义只能从返回类型的映射里（Type）拿到——Type 与 ImportType 在这是同一文本
+        DiscoverConnectionExports(functions);
+
         ProcessTypes(CollectTypes(functions));
         BuildHosts();
         AnalyzeFunctions(functions);
@@ -217,26 +267,34 @@ public sealed class CBindingGenerator(CBindingGeneratorOptions options) : ClangC
 
         if (canonicalPointee.kind is CXTypeKind.CXType_Record)
         {
+            // 记录指针。注意返回语句必须留在**同一语句块**里：插入到 switch 分支顶层会让
+            // switch 的成功分支之一没有返回值（CS0161）。包装类型先行判定，但同样收敛到末尾的返回
             CXCursor declaration = canonicalPointee.Declaration;
-            if (declaration.Definition.IsNull)
-            {
-                // 句柄的创建/释放函数需要原始指针，不能被包装成 SafeHandle
-                if (usage is TypeUsage.Nested
+            bool isWrapper = _wrapperTypes.ContainsKey(KeyOf(declaration));
+
+            // 句柄的创建/释放函数需要原始指针，不能被包装成 SafeHandle
+            if (!isWrapper
+                && (declaration.Definition.IsNull is false
+                    || usage is TypeUsage.Nested
                     || IsHandleFunction(declaration)
-                    || options.SafeHandleMarshallerName.Length is 0)
-                {
-                    return new("nint", [], spelling);
-                }
+                    || options.SafeHandleMarshallerName.Length is 0))
+            {
+                // 有完整定义的记录按裸指针
+                return declaration.Definition.IsNull is false
+                    ? new(EnsureRecordName(declaration) + "*", [], spelling)
+                    : new("nint", [], spelling);
+            }
 
-                string handleName = EnsureRecordName(declaration);
-
+            if (!isWrapper)
+            {
                 // 返回值方向由 .NET 内置的 SafeHandleMarshaller<T>.ManagedToUnmanagedOut 处理：
                 // 该 marshaller 只声明了 ManagedToUnmanagedIn，若给返回值加可空封送会产生 SYSLIB1051
                 if (usage is TypeUsage.Return)
-                    return new(handleName, [], spelling);
+                    return new(EnsureRecordName(declaration), [], spelling);
 
                 // 包装 API 用 Xxx?，导入声明用 SafeHandle?：marshaler 按 SafeHandle 基类声明，
                 // 若导入签名写 Xxx? 则源生成器找不到匹配的 CustomMarshaller 而报 SYSLIB1051
+                string handleName = EnsureRecordName(declaration);
                 return new(
                     handleName + "?",
                     [$"MarshalUsing(typeof({SafeHandleMarshallerName(handleName)}))"],
@@ -244,13 +302,38 @@ public sealed class CBindingGenerator(CBindingGeneratorOptions options) : ClangC
                     ImportType: "SafeHandle?");
             }
 
-            return new(EnsureRecordName(declaration) + "*", [], spelling);
+            return MapWrapper(_wrapperTypes[KeyOf(declaration)], usage, spelling);
         }
 
         if (canonicalPointee.kind is CXTypeKind.CXType_Enum)
             return new(EnsureEnumName(canonicalPointee.Declaration) + "*", [], spelling);
 
         return new(MapType(pointee, TypeUsage.Nested).Type + "*", [], spelling);
+    }
+
+    /// <summary>
+    /// 包装类型的映射：参数位置用可空托管类型，返回值位置用普通托管类型。
+    /// </summary>
+    /// <remarks>
+    /// 返回 <see cref="HostKind.Handle"/> 的导入声明由生成器按 <see cref="TypeUsage.Return"/> 换成
+    /// <c>SafeHandle</c>：.NET 内置的 <c>SafeHandleMarshaller&lt;T&gt;.ManagedToUnmanagedOut</c>
+    /// 是按 <c>SafeHandle</c> 声明的，导入签名必须写基类型才能被源生成器匹配（否则 SYSLIB1051）。
+    /// 它们与普通句柄返回（<c>cpp_shim_X*</c> → <c>Xxx</c>）在导入层完全同形，因此不在这里区分。
+    /// </remarks>
+    private MappedType MapWrapper(WrapperType wrapper, TypeUsage usage, string spelling)
+    {
+        // 其余语法位置（结构体字段、指针目标、函数指针签名内部）只能是 blittable 表示
+        if (usage is TypeUsage.Field or TypeUsage.Nested)
+            return new("nint", [], spelling);
+
+        if (usage is TypeUsage.Return)
+            return new(wrapper.HandleName, [], spelling);
+
+        return new(
+            wrapper.HandleName + "?",
+            [$"MarshalUsing(typeof({SafeHandleMarshallerName(wrapper.HandleName)}))"],
+            spelling,
+            ImportType: "SafeHandle?");
     }
 
     private MappedType MapFunctionPointer(CXType function, string spelling)
@@ -422,6 +505,11 @@ public sealed class CBindingGenerator(CBindingGeneratorOptions options) : ClangC
     private string EnsureRecordName(CXCursor declaration)
     {
         uint key = KeyOf(declaration);
+
+        // 先登记的包装类型：骨架已由 RegisterWrapperType 写出，这里只回名
+        if (_wrapperTypes.TryGetValue(key, out WrapperType? wrapper))
+            return wrapper.HandleName;
+
         if (_typeStates.TryGetValue(key, out TypeState? existing))
         {
             if (existing.Error is { } error)
@@ -433,13 +521,23 @@ public sealed class CBindingGenerator(CBindingGeneratorOptions options) : ClangC
         CXCursor definition = declaration.Definition;
         if (definition.IsNull)
         {
+            // 是已登记的句柄宿主：直接回已有名，不再登记类型（包装类型已在 EnsureRecordName 入口处拦截）
+            // CXCursor.Definition 对未定义记录会返回「形似游标」（其 IsNull 恒为 false），
+            // 未定义的记录也可能走到这里；此时重复登记会多分配一个同样式类型名
+            // （Xxx、XxxType、XxxTypeType…），因此必须先按句柄宿主表压制
+            if (_handleHosts.TryGetValue(key, out HostInfo? knownHandle))
+                return knownHandle.Name;
+
             string handleNativeName = NativeTypeName(declaration);
             string handleName = AllocateTypeName(handleNativeName, "_handle");
-            TypeState handleState = new(handleName);
-            _typeStates[key] = handleState;
+            _typeStates[key] = new TypeState(handleName);
             _hostKinds[key] = HostKind.Handle;
             _nativeSpellings[key] = handleNativeName;
-            _handleHosts[key] = new(handleName, key, HostKind.Handle, handleNativeName);
+
+            // 在函数签名之外出现的不透明记录（例如回调里的裸形参）：登记为包装类型，
+            // 让 MapPointer 在所有位置都能识别它，并保证只有一个托管句柄类型与之对应；
+            // 句柄宿主由 BuildHosts 统一收口。它不是连接句柄，因此不保管上下文
+            _wrapperTypes[key] = new WrapperType(handleNativeName, handleName);
 
             // SafeHandle 骨架成员（含 EmitHandleType 写出的 IsInvalid）与基类成员都属于该宿主，先行登记
             foreach (string member in SafeHandleMemberNames)
@@ -447,7 +545,9 @@ public sealed class CBindingGenerator(CBindingGeneratorOptions options) : ClangC
 
             _typeSources[handleName] = EmitHandleType(
                 handleName,
-                EscapeIdentifierOrNull(_releaseFunctions.GetValueOrDefault(key)));
+                EscapeIdentifierOrNull(_releaseFunctions.GetValueOrDefault(key)),
+                EscapeIdentifierOrNull(options.DisconnectFunctionName),
+                keepsCallbackContext: false);
             return handleName;
         }
 
@@ -630,13 +730,22 @@ public sealed class CBindingGenerator(CBindingGeneratorOptions options) : ClangC
         return writer.ToString();
     }
 
-    private static string EmitHandleType(string name, string? releaseFunc)
+    /// <summary>
+    /// 生成句柄类型（<c>SafeHandle</c> 派生类）。
+    /// </summary>
+    /// <remarks>
+    /// 信号连接的宿主句柄还要保管回调的 <c>GCHandle</c>：原生在连接期间一直持有这个用户数据指针，
+    /// 因此上下文必须活到连接断开为止，由 <c>ReleaseHandle</c> 在断开原生连接后解除固定。
+    /// </remarks>
+    private static string EmitHandleType(string name, string? releaseFunc, string? disconnectFunctionName, bool keepsCallbackContext = false)
     {
         using StringWriter writer = CreateWriter();
         writer.WriteLine("/// <summary>");
         writer.Write("/// 原生类型：<c>");
         writer.Write(XmlEscape(name + "*"));
-        writer.WriteLine("</c> 的不透明句柄。");
+        writer.WriteLine(keepsCallbackContext
+            ? "</c> 的不透明句柄；同时保管回调上下文，释放时一并断开原生连接。"
+            : "</c> 的不透明句柄。");
         writer.WriteLine("/// </summary>");
         writer.Write("public unsafe partial class ");
         writer.Write(name);
@@ -645,6 +754,13 @@ public sealed class CBindingGenerator(CBindingGeneratorOptions options) : ClangC
         writer.WriteLine("{");
         writer.WriteLine("    public override bool IsInvalid => handle is 0;");
         writer.WriteLine();
+
+        if (keepsCallbackContext)
+        {
+            writer.WriteLine("    internal global::System.Runtime.InteropServices.GCHandle? Context { get; set; }");
+            writer.WriteLine();
+        }
+
         writer.Write("    internal ");
         writer.Write(name);
         writer.WriteLine("(nint handle, bool ownsHandle) : base(handle, ownsHandle)");
@@ -665,9 +781,35 @@ public sealed class CBindingGenerator(CBindingGeneratorOptions options) : ClangC
         writer.WriteLine("    }");
         writer.WriteLine();
 
+        if (keepsCallbackContext)
+        {
+            // 显式释放：调用方 Dispose 立即断开，忘记时由 SafeHandle 的终结器兜底。
+            // 两条路径都走 ReleaseHandle，断开逻辑只在下面那一处实现
+            //（这里刻意不改写 Dispose：SafeHandle.Dispose 不是虚成员）
+            writer.WriteLine("    /// <summary>");
+            writer.WriteLine("    /// 断开原生连接并释放上下文；显式 Dispose 立即生效，忘记时由终结器兜底，");
+            writer.WriteLine("    /// 重复调用与回调执行期间的调用都是安全的。");
+            writer.WriteLine("    /// </summary>");
+        }
+
         writer.WriteLine("    protected override bool ReleaseHandle()");
         writer.WriteLine("    {");
-        if (releaseFunc is not null)
+        if (keepsCallbackContext)
+        {
+            // 顺序很关键：先断开原生连接，再解除上下文固定。反过来的话，原生侧仍持有
+            // 指向已释放上下文的 user 指针，下一次信号触发就会读到已回收的托管对象。
+            writer.WriteLine("        // 先断开原生连接，确保释放后不会再有回调指向这个上下文");
+            writer.Write("        ");
+            writer.Write(releaseFunc ?? disconnectFunctionName);
+            writer.WriteLine("(handle);");
+            writer.WriteLine();
+            writer.WriteLine("        if (Context is { } context)");
+            writer.WriteLine("        {");
+            writer.WriteLine("            Context = null;");
+            writer.WriteLine("            context.Free();");
+            writer.WriteLine("        }");
+        }
+        else if (releaseFunc is not null)
         {
             writer.Write("        ");
             writer.Write(releaseFunc);
@@ -679,6 +821,7 @@ public sealed class CBindingGenerator(CBindingGeneratorOptions options) : ClangC
         writer.Write("}");
         return writer.ToString();
     }
+
 
     private string MapFieldType(CXType type, string owner, string fieldName)
     {
@@ -851,16 +994,66 @@ public sealed class CBindingGenerator(CBindingGeneratorOptions options) : ClangC
         declaration = candidate;
         return true;
     }
+    /// <summary>
+    /// 取「指针（或其 typedef）指向的记录声明」，并判断该记录是否**还没有定义**。
+    /// </summary>
+    /// <remarks>
+    /// 「是否有定义」取自 <c>Definition.IsNull</c>：未定义记录返回的是 <c>CXCursor_FirstInvalid</c> 的
+    /// 「形似游标」，其 <c>IsNull</c> 为 true。
+    /// 另外不能直接对指针取 <c>CanonicalType</c> 再去 pointee：那会把 <c>Xxx*</c> 收紧成记录本身，
+    /// 之后就取不到 pointee；因此先沿指针剥掉 typedef，再剥掉记录上的 elaborated/typedef 语法糖。
+    /// </remarks>
+    private static bool IsDefinitionOf(CXCursor declaration)
+        => declaration.Definition.CanonicalCursor.Hash != declaration.CanonicalCursor.Hash;
+    private static bool TryGetIndirectRecord(CXType type, out CXCursor declaration, out bool undefined)
+    {
+        declaration = default;
+        undefined = false;
+
+        CXType shape = ClangCollector.UnwrapType(type);
+        if (shape.kind is not CXTypeKind.CXType_Pointer)
+            return false;
+
+        CXType pointee = ClangCollector.UnwrapType(shape.PointeeType);
+        CXCursor candidate = pointee.kind switch
+        {
+            CXTypeKind.CXType_Record => pointee.Declaration,
+            // 未见定义的记录在 clang 里常常是 elaborated 类型（拼写就是记录名）
+            CXTypeKind.CXType_Elaborated => pointee.Declaration,
+            _ => default,
+        };
+
+        if (candidate.IsNull)
+            return false;
+
+        CXCursor definition = candidate.Definition;
+        declaration = candidate;
+        undefined = definition.CanonicalCursor.Hash == candidate.CanonicalCursor.Hash;
+        return true;
+    }
 
     private bool IsHandleFunction(CXCursor declaration)
     {
-        if (_currentFunction is null)
-            return false;
-
         uint key = KeyOf(declaration);
-        return (_createFunctions.TryGetValue(key, out string? create) && create == _currentFunction)
-            || (_releaseFunctions.TryGetValue(key, out string? release) && release == _currentFunction);
+        return IsReleaseFunctionOf(key) || IsCreateFunctionOf(key);
     }
+
+    /// <summary>
+    /// 当前被分析的函数是否为该句柄的释放（或创建）函数。
+    /// </summary>
+    /// <remarks>
+    /// <see cref="_currentFunction"/> 只有真正进入分析阶段才非空，这里按「是否登记为该句柄的释放/创建函数」
+    /// 直接判定，无需依赖当前函数名：分析阶段内一个函数只可能属于它自己登记的那组函数。
+    /// </remarks>
+    private bool IsReleaseFunctionOf(uint handleKey)
+        => _currentFunction is not null
+            && _releaseFunctions.TryGetValue(handleKey, out string? release)
+            && release == _currentFunction;
+
+    private bool IsCreateFunctionOf(uint handleKey)
+        => _currentFunction is not null
+            && _createFunctions.TryGetValue(handleKey, out string? create)
+            && create == _currentFunction;
 
     // ---- 宿主 ----
 
@@ -871,6 +1064,17 @@ public sealed class CBindingGenerator(CBindingGeneratorOptions options) : ClangC
     {
         foreach (HostInfo host in _handleHosts.Values)
             _hosts.Add(host);
+
+        // 只出现在函数签名里的不透明记录（包装类型）：登记在类型处理阶段，宿主表在这里统一收口
+        foreach ((uint key, WrapperType wrapper) in _wrapperTypes)
+        {
+            if (_handleHosts.ContainsKey(key))
+                continue;
+
+            HostInfo host = new(wrapper.HandleName, key, HostKind.Handle, wrapper.NativeName);
+            _handleHosts[key] = host;
+            _hosts.Add(host);
+        }
 
         foreach ((uint key, TypeState state) in _typeStates)
         {
@@ -887,8 +1091,18 @@ public sealed class CBindingGenerator(CBindingGeneratorOptions options) : ClangC
     /// <summary>
     /// 以最长前缀匹配函数所属宿主；无法匹配时归入 <c>NativeMethods</c>。
     /// </summary>
+    /// <remarks>
+    /// 宿主表由 <c>BuildHosts</c> 建立，但连接导出的识别早于它，因此这里按需生成默认宿主，
+    /// 不能让 <see cref="_nativeMethodsHost"/> 为空。
+    /// </remarks>
     private HostInfo ResolveHost(string functionName, out string remainder)
     {
+        _nativeMethodsHost ??= new HostInfo(
+            EscapeIdentifier(options.DefaultNativeMethodsClassName),
+            0,
+            HostKind.NativeMethods,
+            "");
+
         HostInfo? best = null;
         string bestPrefix = "";
 
@@ -932,6 +1146,343 @@ public sealed class CBindingGenerator(CBindingGeneratorOptions options) : ClangC
             yield return underscore;
     }
 
+    // ---- 包装类型与信号连接导出 ----
+
+    /// <summary>
+    /// 识别由函数签名引入的不透明记录（包装类型），并把释放它们的函数登记为该类型的释放操作。
+    /// </summary>
+    /// <remarks>
+    /// Qt 信号连接导出返回 <c>qt_shim_connection*</c>，而 <c>qt_shim_connection</c> 只出现在函数签名里，
+    /// <see cref="MapType"/> 没有任何记录可查；这里在类型处理之前把它登记成 <see cref="HostKind.Handle"/> 宿主，
+    /// 生成的托管包装类型因此拥有自己的 <c>ReleaseHandle</c>。
+    /// 「释放函数」按惯用的形参形态识别：形参是同一不透明记录的指针、返回 <c>void</c>，
+    /// 且函数名符合 <see cref="LooksLikeRelease"/>（例如 <c>qt_shim_disconnect</c>）。
+    /// 若头里没有这样的函数，仍会生成安全的空实现（<c>ReleaseHandle</c> 只返回 <c>true</c>），
+    /// 对应「这个句柄不需要显式释放」的语义。
+    /// </remarks>
+    private void DiscoverWrapperTypes(IEnumerable<CXCursor> functions)
+    {
+        foreach (CXCursor function in functions)
+        {
+            string name = function.Spelling.ToString();
+            if (name.Length is 0 || function.ResultType.CanonicalType.kind is not CXTypeKind.CXType_Pointer)
+                continue;
+
+            if (!TryGetIndirectRecord(function.ResultType, out CXCursor declaration, out bool undefined))
+                continue;
+
+            // 记录还没有定义（源码级拼写可能仍是外层 typedef，例如 qt_shim_connection）；
+            // 已有完整定义的记录是普通结构体（其指针按 `Xxx*` 映射），不需要包装类型
+            if (undefined is false)
+                continue;
+
+            if (_typeStates.ContainsKey(KeyOf(declaration)))
+                continue;
+
+            WrapperType registered = RegisterWrapperType(declaration);
+
+            // 由 connect_* 导出返回的句柄才是信号连接句柄：只有它需要保管上下文与断开逻辑
+            if (name.Contains("_connect_", StringComparison.Ordinal))
+            {
+                registered.IsConnectionHandle = true;
+                ReshapeWrapperHandle(registered, KeyOf(declaration));
+            }
+        }
+
+
+        foreach (CXCursor function in functions)
+        {
+            string name = function.Spelling.ToString();
+            if (name.Length is 0
+                || LooksLikeRelease(name) is false
+                || function.ResultType.CanonicalType.kind is not CXTypeKind.CXType_Void
+                || function.NumArguments is not 1)
+            {
+                continue;
+            }
+
+            // 释放函数的形参记录可能以不同形态出现（typedef、elaborated、记录本身），
+            // 因此按剥糖后的拼写去找已登记的包装类型
+            string targetName = StripDeclarationAttributes(PointeeName(function.GetArgument(0).Type));
+            if (targetName.Length is 0)
+                continue;
+
+            WrapperType? wrapper = null;
+            uint key = 0;
+            foreach ((uint candidateKey, WrapperType candidate) in _wrapperTypes)
+            {
+                if (StripDeclarationAttributes(candidate.NativeName) != targetName)
+                    continue;
+
+                key = candidateKey;
+                wrapper = candidate;
+                break;
+            }
+
+            if (wrapper is not null && _releaseFunctions.ContainsKey(key) is false)
+            {
+                _releaseFunctions[key] = name;
+
+                // 句柄类型的 ReleaseHandle 在登记时按「当时已有」的释放函数写出；
+                // 若登记发生在释放函数的登记之后，这里重写骨架，保证两者一致
+                _typeSources[wrapper.HandleName] = EmitHandleType(
+                    wrapper.HandleName,
+                    EscapeIdentifierOrNull(_releaseFunctions.GetValueOrDefault(key)),
+                    EscapeIdentifierOrNull(options.DisconnectFunctionName),
+                    keepsCallbackContext: wrapper.IsConnectionHandle);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 把一个只出现在函数签名里的不透明记录登记为句柄宿主，并生成它的 <c>SafeHandle</c> 骨架。
+    /// </summary>
+    private WrapperType RegisterWrapperType(CXCursor declaration)
+    {
+        uint key = KeyOf(declaration);
+        if (_wrapperTypes.TryGetValue(key, out WrapperType? existing))
+            return existing;
+
+        if (_typeStates.TryGetValue(key, out TypeState? known))
+            return new WrapperType(NativeTypeName(declaration), known.Name);
+
+        string nativeName = NativeTypeName(declaration);
+        string handleName = AllocateTypeName(nativeName, "_handle");
+        _typeStates[key] = new TypeState(handleName);
+        _hostKinds[key] = HostKind.Handle;
+        _nativeSpellings[key] = nativeName;
+        WrapperType wrapper = new(nativeName, handleName);
+        _wrapperTypes[key] = wrapper;
+
+        // SafeHandle 骨架成员（含 EmitHandleType 写出的 IsInvalid）与基类成员都属于该宿主，先行登记
+        foreach (string member in SafeHandleMemberNames)
+            _usedMemberNames.Add((handleName, member));
+
+        // 骨架先按普通句柄写：若是连接句柄，由调用方置位后重写（见 ReshapeWrapperHandle）
+        _typeSources[handleName] = EmitHandleType(
+            handleName,
+            EscapeIdentifierOrNull(_releaseFunctions.GetValueOrDefault(key)),
+            EscapeIdentifierOrNull(options.DisconnectFunctionName),
+            keepsCallbackContext: false);
+        return wrapper;
+    }
+
+    /// <summary>
+    /// 句柄骨架定型后按「是否为连接句柄」重写：只有连接句柄保管上下文并在释放时断开连接。
+    /// </summary>
+    /// <remarks>
+    /// 骨架生成时还不知道该记录是否被 <c>connect_*</c> 返回（识别与登记可能先后发生），
+    /// 因此凡是连接句柄，都要在类型处理之前统一重写一次；连接结点晚于类型定义写出则不会生效。
+    /// </remarks>
+    private void ReshapeWrapperHandle(WrapperType wrapper, uint key)
+    {
+        _typeSources[wrapper.HandleName] = EmitHandleType(
+            wrapper.HandleName,
+            EscapeIdentifierOrNull(_releaseFunctions.GetValueOrDefault(key)),
+            EscapeIdentifierOrNull(options.DisconnectFunctionName),
+            keepsCallbackContext: wrapper.IsConnectionHandle);
+    }
+
+    /// <summary>
+    /// 识别信号连接导出：返回包装类型指针、形参为「self、回调、用户数据」的函数。
+    /// </summary>
+    /// <remarks>
+    /// 这类导出把托管回调转交给原生事件源，形如
+    /// <c>qt_shim_connection* cpp_shim_X_connect_y(cpp_shim_X* self, cpp_shim_X_y_callback callback, void* user)</c>。
+    /// 它们真正的托管封装形态是「接收 <c>Action&lt;...&gt;</c>、返回连接句柄」，因此需要单独记录，
+    /// 普通指针工具箱式的封装不足以表达它。
+    /// </remarks>
+    private void DiscoverConnectionExports(IEnumerable<CXCursor> functions)
+    {
+        foreach (CXCursor function in functions)
+        {
+            if (AnalyzeConnectionExport(function) is { } connection)
+                _connectionExports[connection.NativeName] = connection;
+        }
+    }
+
+    /// <summary>
+    /// 识别单个函数是否为信号连接导出；不是时返回 null。
+    /// </summary>
+    private ConnectionExport? AnalyzeConnectionExport(CXCursor function)
+    {
+        try
+        {
+            return AnalyzeConnectionExportCore(function);
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            // 识别阶段先于类型与宿主建立，遇到意外的游标形态只应跳过这一条，不能拖垮整次生成
+            Console.Error.WriteLine($"跳过信号连接 {function.Spelling}：{exception.GetType().Name}：{exception.Message}");
+            return null;
+        }
+    }
+
+    private ConnectionExport? AnalyzeConnectionExportCore(CXCursor function)
+    {
+        if (function.NumArguments is not 3
+            || function.Type.IsFunctionTypeVariadic
+            || !TryGetIndirectRecord(function.ResultType, out CXCursor target, out _))
+        {
+            return null;
+        }
+
+        // 返回的不透明记录未必由本函数引入（shim 头里已有的句柄也可能被连接函数返回），两种登记都接受
+        uint resultKey = KeyOf(target);
+        bool isWrapper = _wrapperTypes.ContainsKey(resultKey);
+        if (!isWrapper && _typeStates.ContainsKey(resultKey) is false)
+            return null;
+
+        // 释放函数返回 void 且只收一个句柄，形态与连接不同
+        if (IsReleaseFunctionOf(resultKey))
+            return null;
+
+        CXType pointee = function.ResultType.CanonicalType.PointeeType;
+        if (IsDefinitionOf(pointee.Declaration))
+            return null;
+
+        // ① self：宿主对象指针。连接导出形如
+        //    `qt_shim_connection* cpp_shim_X_connect_y(cpp_shim_X* self, cpp_shim_X_y_callback callback, void* user)`，
+        //    首参指向**本连接的宿主**；返回值的句柄类型与宿主是两回事，不能拿来互相比对。
+        //    宿主在连接识别时可能还没登记（连接头文件先于 shim 头），因此按「首参不是同一个句柄类型」判定。
+        CXType selfRaw = ClangCollector.UnwrapType(function.GetArgument(0).Type);
+        if (selfRaw.kind is not CXTypeKind.CXType_Pointer)
+            return null;
+
+        CXType selfPointee = ClangCollector.UnwrapType(selfRaw.PointeeType);
+        bool selfIsHandle = selfPointee.kind is CXTypeKind.CXType_Record
+            && selfPointee.Declaration.IsNull is false
+            && KeyOf(selfPointee.Declaration) == resultKey;
+        if (selfIsHandle)
+            return null;
+
+        HostInfo connectionHost = ResolveHost(function.Spelling.ToString(), out _);
+
+        // ② 回调：C 函数指针，首参为用户数据、其余对应信号形参。
+        //    导出层是生成器自己写的 `typedef void (CPP_SHIM_CALL *xxx_callback)(void* user, ...)`，
+        //    但经过解析后拼写可能已经丢失 typedef 名（只剩 `void (void *, int, int)`），
+        //    因此按「首参 void*、函数指针」的结构判定，不依赖任何名字。
+        CXCursor callbackArgument = function.GetArgument(1);
+        CXType callbackType = callbackArgument.Type.CanonicalType;
+        if (callbackType.kind is not CXTypeKind.CXType_Pointer)
+            return null;
+
+        CXType callbackPointee = callbackType.PointeeType.CanonicalType;
+        if (callbackPointee.kind is not (CXTypeKind.CXType_FunctionProto or CXTypeKind.CXType_FunctionNoProto)
+            || callbackPointee.IsFunctionTypeVariadic
+            || callbackPointee.NumArgTypes is 0)
+        {
+            return null;
+        }
+
+        CXType callbackUserType = ClangCollector.UnwrapType(callbackPointee.GetArgType(0));
+        if (callbackUserType.kind is not CXTypeKind.CXType_Pointer
+            || ClangCollector.UnwrapType(callbackUserType.PointeeType).kind is not CXTypeKind.CXType_Void)
+        {
+            return null;
+        }
+
+        // ③ 用户数据：void*（连接导出用同类型的空指针回传上下文）
+        CXType userType = function.GetArgument(2).Type.CanonicalType;
+        if (userType.kind is not CXTypeKind.CXType_Pointer
+            || userType.PointeeType.CanonicalType.kind is not CXTypeKind.CXType_Void)
+        {
+            return null;
+        }
+
+        // ④ 与普通成员相比，连接导出**多**了两个形参（回调、用户数据），原生符号名因此必带
+        //    `_connect_` 段；这是区分「普通工具函数」与「信号连接」的最后一道闸门
+        string name = function.Spelling.ToString();
+        if (name.Contains("_connect_", StringComparison.Ordinal) is false)
+            return null;
+
+        // 回调 typedef 自身的拼写（C# 注释里展示几何用）
+        string callbackSpelling = callbackType.PointeeType.Spelling.ToString();
+
+        HostInfo host = ResolveHost(name, out string remainder);
+        string memberName = EscapeIdentifier((remainder.Length is 0 ? name : remainder).Pascalize());
+
+        // 回调形参的托管类型：按符号位置的规则映射（结构体、指针保持原生形态，不引入句柄封送）
+        List<CallbackParameter> callbackParameters = [];
+        int argumentCount = callbackPointee.NumArgTypes;
+        for (int i = 1; i < argumentCount; i++)
+        {
+            CXType type = callbackPointee.GetArgType((uint)i);
+            MappedType mapped;
+            try
+            {
+                mapped = MapType(type, TypeUsage.Nested);
+            }
+            catch (NotSupportedException ex)
+            {
+                // 回调签名不能缺项，任一形参无法映射时整条连接跳过
+                Console.Error.WriteLine($"跳过信号连接 {callbackSpelling}：回调形参 {type.Spelling} 无法映射（{ex.Message}）");
+                return null;
+            }
+
+            callbackParameters.Add(new CallbackParameter(mapped.Type, type.Spelling.ToString()));
+        }
+
+        return new ConnectionExport(
+            connectionHost,
+            memberName,
+            name,
+            callbackSpelling,
+            callbackParameters)
+        {
+            HandleName = _typeStates[resultKey].Name,
+            HandleKey = resultKey,
+            HandleNativeName = _nativeSpellings.GetValueOrDefault(resultKey, pointee.Spelling.ToString()),
+            DisconnectFunction = EscapeIdentifierOrNull(_releaseFunctions.GetValueOrDefault(resultKey)),
+        };
+    }
+
+    /// <summary>
+    /// 取指针（或其 typedef）指向类型的拼写；不是指针时返回空串。
+    /// </summary>
+    private static string PointeeName(CXType type)
+    {
+        CXType shape = ClangCollector.UnwrapType(type);
+        return shape.kind is CXTypeKind.CXType_Pointer
+            ? ClangCollector.UnwrapType(shape.PointeeType).Spelling.ToString()
+            : "";
+    }
+
+    /// <summary>
+    /// 剥掉声明属性（<c>__declspec(...)</c> / <c>__attribute__(...)</c>）后取记录名。
+    /// </summary>
+    /// <remarks>
+    /// 生成器的导出宏在 MSVC 兼容模式下会展开成 <c>__declspec(dllexport)</c>，clang 把这段前缀
+    /// 原样留在类型拼写里（<c>__declspec(dllexport) qt_shim_connection *</c>）。
+    /// 括号内的逗号与参数也要一并剥掉，因此按括号配对扫描而不是简单替换。
+    /// </remarks>
+    private static string StripDeclarationAttributes(string spelling)
+    {
+        string value = spelling.Trim();
+        foreach (string attribute in (string[])["__declspec(", "__attribute__(", "__attribute ("])
+        {
+            int index = value.IndexOf(attribute, StringComparison.Ordinal);
+            while (index >= 0)
+            {
+                int depth = 0;
+                int end = index + attribute.Length - 1;
+                for (; end < value.Length; end++)
+                {
+                    if (value[end] is '(')
+                        depth++;
+                    else if (value[end] is ')' && --depth is 0)
+                        break;
+                }
+
+                int cut = end < value.Length ? end + 1 : value.Length;
+                value = (value[..index] + value[cut..]).Trim();
+                index = value.IndexOf(attribute, StringComparison.Ordinal);
+            }
+        }
+
+        return value;
+    }
+
     // ---- 函数分析 ----
 
     private void AnalyzeFunctions(IEnumerable<CXCursor> functions)
@@ -968,8 +1519,31 @@ public sealed class CBindingGenerator(CBindingGeneratorOptions options) : ClangC
                     info.Host.Members.Add(BuildHandleConstructor(info));
                 }
 
+                // 释放函数本身不生成托管成员，但连接句柄的 ReleaseHandle 要调用它：
+                // 这里只记录配置的那一个（导入声明在连接封装处补，避免给全部句柄都多加一条）
+                if (info.NativeName == options.DisconnectFunctionName)
+                    connectionDisconnectFunctions[info.NativeName] = info;
+
                 continue;
             }
+
+            // 信号连接导出：托管侧接收 Action 而不是「回调 + 用户数据」，且返回连接句柄。
+            // 这一判定必须放在属性/访问器分流之前：连接导出的首参是宿主、第二参是函数指针，
+            // 按角色看会被判成 setter，从而把整条连接吞进属性配对里。
+            if (_connectionExports.TryGetValue(info.NativeName, out ConnectionExport? connection))
+            {
+                // 连接属于信号所在的宿主：按分析阶段解析出的宿主落位（识别阶段宿主表尚未建立）
+                info.MemberName = AllocateMemberName(info.Host, info.ManagedName);
+                info.Host.Members.Add(EmitConnection(connection, info.Host, info.MemberName, info.ImportName));
+
+                // 连接句柄的 ReleaseHandle 要断开原生连接：断开函数在分析阶段被跳过、没有成员，
+                // 这里给它补一条导入声明。导入必须落在**句柄类**里（ReleaseHandle 就写在那个类里），
+                // 因此按连接句柄的类名去写，而不是按信号所在的宿主
+                // 连接句柄的 ReleaseHandle 要断开原生连接：导入声明统一在输出阶段补
+                // （断开函数的分析结果可能晚于连接封装，这里只登记需要它的句柄类）
+                connectionsNeedingDisconnect.Add(connection.HandleName);
+
+                continue;            }
 
             if (info.Role is FunctionRole.Method || info.PropertyName is null)
             {
@@ -1540,6 +2114,14 @@ public sealed class CBindingGenerator(CBindingGeneratorOptions options) : ClangC
                 info.Parameters.Add(new ParameterInfo(argumentName, mapped, comment, attributes, argument.Type));
             }
 
+            // 连接释放函数：句柄的 ReleaseHandle 要调用它，因此记录下真实的分析结果，
+            // 供连接封装生成导入声明时复用（形参映射、库名、调用约定都已就绪）。
+            // 这里按配置的原生函数名精确匹配：它不带类前缀，不会被归到某个句柄宿主，只能单独认领
+            if (info.NativeName == options.DisconnectFunctionName)
+            {
+                connectionDisconnectFunctions[info.NativeName] = info;
+            }
+
             info.Role = DetermineRole(info);
             info.PropertyName = info.Role is FunctionRole.Method
                 ? null
@@ -1572,6 +2154,92 @@ public sealed class CBindingGenerator(CBindingGeneratorOptions options) : ClangC
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// 为断开函数生成导入声明：句柄的 <c>ReleaseHandle</c> 要调用它，而它本身不产生托管成员。
+    /// </summary>
+    /// <remarks>
+    /// 导入必须落在**连接句柄类**里，<c>ReleaseHandle</c> 就在那个类中；形参按原生指针声明，
+    /// 因为 <c>ReleaseHandle</c> 手里只有 <c>handle</c> 值，走 SafeHandle 封送反而要把已释放的句柄再包一层。
+    /// 连接句柄类的导入与托管成员分片写盘，因此这里记录到「连接句柄类名 → 导入声明」表，
+    /// 由 <see cref="WriteConnectionDisconnectImports"/> 统一落盘。
+    /// </remarks>
+    private void EmitReleaseImport(string handleName, FunctionInfo info)
+    {
+        Dictionary<string, string> imports = GetConnectionHandleImports(handleName);
+        if (imports.ContainsKey(info.ImportName))
+            return;
+
+        using StringWriter source = CreateWriter();
+        source.WriteLine("/// <summary>");
+        source.Write("/// 原生声明：<c>");
+        source.Write(XmlEscape(NativeSignature(info.Cursor, info.NativeName, info.IsVariadic)));
+        source.WriteLine("</c>");
+        source.WriteLine("/// </summary>");
+        source.Write("[LibraryImport(\"");
+        source.Write(Escape(LibraryOf(info.NativeName)));
+        source.Write("\", EntryPoint = \"");
+        source.Write(Escape(info.NativeName));
+        source.WriteLine("\")]");
+        source.Write("[UnmanagedCallConv(CallConvs = [typeof(");
+        source.Write(info.CallConv);
+        source.WriteLine(")])]");
+        source.Write("internal static partial void ");
+        source.Write(info.ImportName);
+        source.Write('(');
+        // 形参一律用 nint：调用方是 ReleaseHandle，手里只有 handle 值；
+        // 句柄在这条导入里必然处于「已置无效」的过程中，再按 SafeHandle 封送只会多一次危险操作
+        source.Write(string.Join(
+            ", ",
+            info.Parameters.Select(parameter => parameter.NativeType.CanonicalType.kind is CXTypeKind.CXType_Pointer
+                ? "nint " + parameter.Name
+                : FormatParameter(parameter, includeAttributes: false, includeNativeComment: true))));
+        source.Write(");");
+
+        imports[info.ImportName] = source.ToString();
+    }
+
+    /// <summary>
+    /// 取指定连接句柄类的导入声明表，不存在时创建。
+    /// </summary>
+    private Dictionary<string, string> GetConnectionHandleImports(string handleName)
+    {
+        if (_connectionHandleImports.TryGetValue(handleName, out Dictionary<string, string>? imports))
+            return imports;
+
+        imports = [with(StringComparer.Ordinal)];
+        _connectionHandleImports.Add(handleName, imports);
+        return imports;
+    }
+
+    /// <summary>
+    /// 把连接句柄类的导入声明写进该句柄的 <c>partial</c> 分片文件，供 <c>ReleaseHandle</c> 调用。
+    /// </summary>
+    private void WriteConnectionDisconnectImports(string header)
+    {
+        // 断开函数的分析结果可能晚于连接封装，实现阶段的登记已由 AnalyzeFunctions 完成；
+        // 这里在输出前统一补导入声明，保证每个连接句柄类都有自己的断开入口
+        if (options.DisconnectFunctionName is { Length: > 0 } disconnectName
+            && connectionDisconnectFunctions.TryGetValue(disconnectName, out FunctionInfo? disconnectInfo))
+        {
+            foreach (string handleName in connectionsNeedingDisconnect)
+                EmitReleaseImport(handleName, disconnectInfo);
+        }
+
+        foreach (string handleName in connectionsNeedingDisconnect.OrderBy(name => name, StringComparer.Ordinal))
+        {
+            Dictionary<string, string> imports = GetConnectionHandleImports(handleName);
+            if (imports.Count is 0)
+                continue;
+
+            WriteParts(
+                options.NativeMethodOutput,
+                new HostInfo(handleName, 0, HostKind.Handle, ""),
+                ".g.n.",
+                header,
+                [.. imports.OrderBy(entry => entry.Key, StringComparer.Ordinal).Select(entry => entry.Value)]);
+        }
     }
 
     private static int FindSelfIndex(CXCursor cursor, HostInfo host)
@@ -1791,9 +2459,11 @@ public sealed class CBindingGenerator(CBindingGeneratorOptions options) : ClangC
         writer.Write(info.Host.Name);
         writer.Write(' ');
         writer.Write(info.MemberName);
-        writer.Write("() => new((nint)");
+        writer.Write("() => ");
+        // 导入层按 SafeHandleMarshaller<T>.ManagedToUnmanagedOut 直接返回新建的句柄实例，
+        // 因此工厂只需接管它：再 new 一次会把刚创建的原生对象覆盖掉
         writer.Write(info.ImportName);
-        writer.Write("(), true);");
+        writer.Write("();");
         return writer.ToString();
     }
 
@@ -1812,13 +2482,15 @@ public sealed class CBindingGenerator(CBindingGeneratorOptions options) : ClangC
             parameters.Add($"{parameter.Mapped.Type} {parameter.Name}");
 
         writer.Write(string.Join(", ", parameters));
-        writer.Write(") : this((nint)");
+        writer.WriteLine(") : base(0, true)");
+        writer.WriteLine("{");
+        // 导入返回的已经是 MarshalUsing 构造好的句柄实例，这里只需要把它的原生值接过来
+        writer.Write("    var created = ");
         writer.Write(info.ImportName);
         writer.Write('(');
         writer.Write(string.Join(", ", info.Parameters.Select(parameter => parameter.Name)));
-        writer.Write("), true)");
-        writer.WriteLine();
-        writer.WriteLine("{");
+        writer.WriteLine(");");
+        writer.WriteLine("    SetHandle(created.DangerousGetHandle());");
         writer.Write("}");
         return writer.ToString();
     }
@@ -1869,11 +2541,19 @@ public sealed class CBindingGenerator(CBindingGeneratorOptions options) : ClangC
     private static string[] ImportParameters(FunctionInfo info)
     {
         List<string> parts = [];
+        // 句柄的释放函数只由 ReleaseHandle 调用，那里手里只有 handle 值：
+        // 形参因此按原生指针（nint）声明，避免为已置无效的句柄再做一次 SafeHandle 封送
+        bool rawPointerParameters = info.IsHandleAssociate && info.IsCreateAssociate is false;
+
         if (info.Self is { } self)
-            parts.Add(FormatParameter(self));
+            parts.Add(rawPointerParameters
+                ? self.Comment + "nint " + self.Name
+                : FormatParameter(self));
 
         foreach (ParameterInfo parameter in info.Parameters)
-            parts.Add(FormatParameter(parameter));
+            parts.Add(rawPointerParameters && parameter.NativeType.CanonicalType.kind is CXTypeKind.CXType_Pointer
+                ? parameter.Comment + "nint " + parameter.Name
+                : FormatParameter(parameter));
 
         return [.. parts];
     }
@@ -1956,6 +2636,207 @@ public sealed class CBindingGenerator(CBindingGeneratorOptions options) : ClangC
         return $"{function.ResultType.Spelling} {name}({parameterList})";
     }
 
+    // ---- 信号连接导出的托管封装 ----
+
+    /// <summary>
+    /// 生成信号连接的托管封装：公开方法（接收 <c>Action&lt;...&gt;</c>、返回连接句柄）、
+    /// 封送转发函数，以及追加到文件末尾的上下文类型。
+    /// </summary>
+    /// <remarks>
+    /// 托管侧不再暴露裸函数指针与用户数据：
+    /// <list type="bullet">
+    /// <item>上下文随<strong>连接句柄</strong>存活：原生在连接期间一直持有用户数据指针，托管上下文因此必须
+    /// 活到连接释放为止。<c>GCHandle</c> 在连接成功后交给句柄保管，断开连接时一并解除固定；
+    /// 连接失败则立即回收，不滞留任何对象。</item>
+    /// <item>转发函数带 <see cref="System.Runtime.InteropServices.UnmanagedCallersOnlyAttribute"/>，形参与原生
+    /// 回调原型逐一对齐。托管回调在原生栈上同步执行，异常既不能跨过托管边界，也不允许静默吞掉：
+    /// 捕获后交给 <see cref="AppDomain.UnhandledException"/>，走进程兜底处理。</item>
+    /// <item>转发前先用 <see cref="System.Runtime.InteropServices.SafeHandle.DangerousAddRef(ref bool)"/> 把连接
+    /// 钉住，回调执行期间句柄不会被释放，避免“断开后回调仍读上下文”的竞态。</item>
+    /// </list>
+    /// 同一宿主上的多条连接共用<strong>一个</strong>文件级上下文类型：方法体、转发函数与上下文类型都在同一
+    /// 大括号层级，成员按「方法名 + 后缀」命名即可避免冲突；上下文写成 <c>file</c> 类型，则宿主拆到多个文件时
+    /// 不会重复定义。
+    /// </remarks>
+    /// <param name="connection">识别结果。</param>
+    /// <param name="hostInfo">分析阶段解析出的宿主：成员与文件级辅助声明都挂在它上面。</param>
+    /// <param name="memberName">公开方法名（由宿主成员名分配规则给出，可能带下划线后缀）。</param>
+    /// <param name="importName">原生导入方法名（沿用原生符号名）。</param>
+    private string EmitConnection(ConnectionExport connection, HostInfo hostInfo, string memberName, string importName)
+    {
+        List<CallbackParameter> parameters = connection.Parameters;
+        using StringWriter writer = CreateWriter();
+
+        // 每条连接一个独立的文件级上下文类型：类型名带方法名，避免同一宿主上的多条连接互相覆盖
+        string contextType = "_" + connection.HandleName + EscapeIdentifier(memberName) + "Context";
+        string forwardName = contextType.TrimStart('_') + "Forward";
+        string dispatchName = "Dispatch";
+        string callbackType = ActionType(parameters);
+
+        // 回调形参按位置合成 argN：回调 typedef 里不一定写了形参名
+        string parameterDeclarations = string.Join(
+            ", ",
+            parameters.Select((
+                parameter,
+                index) => parameter.ManagedType + " arg" + (index + 1).ToString(CultureInfo.InvariantCulture)));
+        string argumentNames = string.Join(
+            ", ",
+            Enumerable.Range(1, parameters.Count).Select(index => "arg" + index.ToString(CultureInfo.InvariantCulture)));
+
+        writer.WriteLine("/// <summary>");
+        writer.Write("/// 通过原生 <c>");
+        writer.Write(XmlEscape(connection.NativeName));
+        writer.WriteLine("</c> 把托管回调挂到原生事件上，并返回连接句柄。");
+        writer.WriteLine("/// </summary>");
+        writer.WriteLine("/// <remarks>");
+        writer.WriteLine("/// 回调上下文随连接句柄存活，直到句柄释放；回调抛出的异常不会跨过托管边界，");
+        writer.WriteLine("/// 而是交给 <c>AppDomain.UnhandledException</c>，由进程的最终兜底处理。");
+        writer.WriteLine("/// </remarks>");
+        writer.Write("public ");
+        writer.Write(connection.HandleName);
+        writer.Write(' ');
+        writer.Write(memberName);
+        writer.WriteLine("(" + callbackType + " callback)");
+        writer.WriteLine("{");
+        writer.Write("    ");
+        writer.Write(contextType);
+        writer.WriteLine(" context = new(callback);");
+        writer.WriteLine("    var user = global::System.Runtime.InteropServices.GCHandle.Alloc(context);");
+        writer.Write("    ");
+        writer.Write(connection.HandleName);
+        writer.Write(" connection = ");
+        writer.Write(importName);
+        writer.Write("(this, &");
+        writer.Write(forwardName);
+        writer.Write(", global::System.Runtime.InteropServices.GCHandle.ToIntPtr(user));");
+        writer.WriteLine();
+        writer.WriteLine();
+        writer.WriteLine("    // 连接失败时原生侧没有持有上下文，立即回收，不滞留任何对象");
+        writer.WriteLine("    if (connection.IsInvalid)");
+        writer.WriteLine("    {");
+        writer.WriteLine("        user.Free();");
+        writer.WriteLine("        return connection;");
+        writer.WriteLine("    }");
+        writer.WriteLine();
+        writer.WriteLine("    // 连接成功：上下文改由句柄回收，断开连接时一并解除固定");
+        writer.WriteLine("    connection.Context = user;");
+        writer.WriteLine("    return connection;");
+        writer.WriteLine("}");
+        writer.WriteLine();
+        WriteConnectionForwarder(
+            writer,
+            connection,
+            parameters,
+            contextType,
+            dispatchName,
+            forwardName,
+            parameterDeclarations,
+            argumentNames);
+
+        // 上下文类型与异常上报入口登记到「文件级辅助声明」：由 CSharpWrapGenerator 写到宿主首个文件末尾
+        using StringWriter appendage = CreateWriter();
+        appendage.WriteLine();
+        appendage.WriteLine("/// <summary>");
+        appendage.Write("/// 原生 <c>");
+        appendage.Write(XmlEscape(connection.NativeName));
+        appendage.Write("</c> 的回调上下文：持有托管回调，由连接句柄保管到连接释放为止。");
+        appendage.WriteLine();
+        appendage.WriteLine("/// </summary>");
+        appendage.Write("file sealed class ");
+        appendage.Write(contextType);
+        appendage.Write('(');
+        appendage.Write(callbackType);
+        appendage.WriteLine(" callback)");
+        appendage.WriteLine("{");
+        appendage.Write("    public ");
+        appendage.Write(callbackType);
+        appendage.WriteLine(" Callback { get; } = callback;");
+        appendage.WriteLine("}");
+
+        // 异常兜底入口：与上下文类型同文件（file 类型只在该文件内可见），供转发函数调用
+        appendage.WriteLine();
+        appendage.WriteLine("/// <summary>");
+        appendage.WriteLine("/// 把回调里抛出的异常交给 <c>AppDomain.UnhandledException</c>，走进程的最终兜底处理。");
+        appendage.WriteLine("/// </summary>");
+        appendage.WriteLine("/// <remarks>");
+        appendage.WriteLine("/// 回调在原生栈上同步执行，异常既不能返回调用方，也绝不能抛回原生栈；这里只负责上报，不禁默。");
+        appendage.WriteLine("/// </remarks>");
+        appendage.WriteLine("file static class " + contextType + "ExceptionReporter");
+        appendage.WriteLine("{");
+        appendage.WriteLine("    public static void Report(Exception exception)");
+        appendage.WriteLine("    {");
+        appendage.WriteLine("        // 交给运行时按「未处理异常」处理：异常仍属托管执行流，由 AppDomain 兜底生效；");
+        appendage.WriteLine("        // 这里不 await，因此不会把异常带回原生调用栈");
+        appendage.WriteLine("        global::System.Threading.Tasks.Task.Run(() => throw exception);");
+        appendage.WriteLine("    }");
+        appendage.WriteLine("}");
+
+        // 文件级辅助声明挂到**分析阶段的宿主**上：识别阶段的 connection.Host 可能还是占位的 NativeMethods
+        hostInfo.FileScopedDeclarations[contextType] = appendage.ToString();
+        return writer.ToString();
+    }
+
+    /// <summary>
+    /// 托管回调类型：<c>Action&lt;T1, ..., Tn&gt;</c>，无参数时为 <c>System.Action</c>。
+    /// </summary>
+    /// <remarks>
+    /// 委托类型只支持到十六个类型参数（<c>Action`16</c>），更多形参没有可用的异构委托。
+    /// </remarks>
+    private static string ActionType(List<CallbackParameter> parameters)
+        => parameters.Count switch
+        {
+            0 => "global::System.Action",
+            1 => "global::System.Action<" + parameters[0].ManagedType + ">",
+            _ => "global::System.Action<" + string.Join(", ", parameters.Select(parameter => parameter.ManagedType)) + ">",
+        };
+
+    /// <summary>
+    /// 转发函数：取回上下文、钉住连接、调用托管回调，异常一律交给
+    /// <see cref="AppDomain.UnhandledException"/>。
+    /// </summary>
+    /// <remarks>
+    /// 转发函数返回 <c>void</c>、形参与原生回调原型逐一对齐：形参总数等于「用户数据 + 回调形参」。
+    /// 上下文解不开时直接返回（连接已释放或用户数据不属于本连接）；托管回调的异常既不能抛回原生栈，
+    /// 也不能静默丢弃，因此交给进程兜底事件。
+    /// </remarks>
+    private static void WriteConnectionForwarder(
+        StringWriter writer,
+        ConnectionExport connection,
+        List<CallbackParameter> parameters,
+        string contextType,
+        string dispatchName,
+        string forwardName,
+        string parameterDeclarations,
+        string argumentNames)
+    {
+        writer.WriteLine("[UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]");
+        writer.Write("private static void ");
+        writer.Write(forwardName);
+        writer.Write("(nint user");
+        writer.Write(parameterDeclarations.Length is 0 ? "" : ", " + parameterDeclarations);
+        writer.WriteLine(")");
+        writer.WriteLine("{");
+        writer.Write("    if (global::System.Runtime.InteropServices.GCHandle.FromIntPtr(user) is not { Target: ");
+        writer.Write(contextType);
+        writer.WriteLine(" context })");
+        writer.WriteLine("        return;");
+        writer.WriteLine();
+        writer.WriteLine("    try");
+        writer.WriteLine("    {");
+        writer.Write("        context.Callback(");
+        writer.Write(argumentNames);
+        writer.WriteLine(");");
+        writer.WriteLine("    }");
+        writer.WriteLine("    catch (Exception exception)");
+        writer.WriteLine("    {");
+        writer.WriteLine("        // 托管异常不能跨过托管边界，也不能静默：交给进程的兜底处理");
+        writer.Write("        ");
+        writer.Write(contextType);
+        writer.WriteLine("ExceptionReporter.Report(exception);");
+        writer.WriteLine("    }");
+        writer.WriteLine("}");
+    }
+
     // ---- 输出 ----
 
     private void WriteOutputs(int functionCount)
@@ -1979,8 +2860,16 @@ public sealed class CBindingGenerator(CBindingGeneratorOptions options) : ClangC
             if (host.Members.Count is 0)
                 continue;
 
-            _wrap.WriteHostFiles(host.Name, WrapKindOf(host), host.Members);
+            // 文件级辅助声明（信号连接的回调上下文类型）只写进宿主的**首个**文件：
+            // 它们在该文件内可见，与成员在哪个分片无关，同一宿主的多个分片不会重复定义
+            List<string> appendages = [.. host.FileScopedDeclarations
+                .OrderBy(declaration => declaration.Key, StringComparer.Ordinal)
+                .Select(declaration => declaration.Value)];
+
+            _wrap.WriteHostFiles(host.Name, WrapKindOf(host), host.Members, appendages);
         }
+
+        WriteConnectionDisconnectImports(header);
 
         if (options.Quiet)
             return;
@@ -2191,6 +3080,11 @@ public sealed class CBindingGenerator(CBindingGeneratorOptions options) : ClangC
         public List<string> Imports { get; } = [];
         public List<string> Members { get; } = [];
         public List<string> Constants { get; } = [];
+
+        /// <summary>
+        /// 宿主首个文件末尾追加的辅助定义：键为声明名（例如文件级上下文类型名）。
+        /// </summary>
+        public Dictionary<string, string> FileScopedDeclarations { get; } = [with(StringComparer.Ordinal)];
     }
 
     /// <summary>
@@ -2269,6 +3163,64 @@ public sealed class CBindingGenerator(CBindingGeneratorOptions options) : ClangC
     }
 
     /// <summary>
+    /// 由函数签名引入的不透明记录（包装类型）与其托管句柄类型的对应关系。
+    /// </summary>
+    private sealed record WrapperType(string NativeName, string HandleName)
+    {
+        /// <summary>
+        /// 是否为信号连接句柄（由 <c>connect_*</c> 导出返回）：只有它需要保管回调上下文并在释放时断开连接。
+        /// </summary>
+        public bool IsConnectionHandle { get; set; }
+    }
+
+    /// <summary>
+    /// 回调形参：托管类型与原生拼写。
+    /// </summary>
+    private sealed record CallbackParameter(string ManagedType, string NativeSpelling);
+
+    /// <summary>
+    /// 一条已识别的信号连接导出：把托管 <see cref="System.Action{T}"/> 转交给原生事件源。
+    /// </summary>
+    /// <remarks>
+    /// 生成的托管封装由四部分组成：接收回调的公开方法（返回连接句柄）、随连接句柄存活的上下文、
+    /// 不抛异常的封送转发函数，以及方法所在文件末尾的上下文类型。
+    /// 上下文随连接句柄存活到断开为止：原生在连接期间一直持有它的用户数据指针。
+    /// </remarks>
+    private sealed class ConnectionExport(
+        HostInfo host,
+        string memberName,
+        string nativeName,
+        string callbackSpelling,
+        List<CallbackParameter> parameters)
+    {
+        public HostInfo Host { get; } = host;
+        public string MemberName { get; } = memberName;
+        public string NativeName { get; } = nativeName;
+        public string CallbackSpelling { get; } = callbackSpelling;
+        public List<CallbackParameter> Parameters { get; } = parameters;
+
+        /// <summary>
+        /// 连接句柄的托管类型名：连接导出返回的包装类型。
+        /// </summary>
+        public required string HandleName { get; init; }
+
+        /// <summary>
+        /// 连接句柄的规范记录键：用来定位句柄宿主，断开函数的导入必须写进这个宿主类。
+        /// </summary>
+        public required uint HandleKey { get; init; }
+
+        /// <summary>
+        /// 连接句柄的原生类型名（<c>qt_shim_connection</c>），生成代码只以注释形式提及。
+        /// </summary>
+        public required string HandleNativeName { get; init; }
+
+        /// <summary>
+        /// 断开并释放连接句柄的原生函数；为 null 时生成的 <c>ReleaseHandle</c> 只返回 <c>true</c>。
+        /// </summary>
+        public string? DisconnectFunction { get; init; }
+    }
+
+    /// <summary>
     /// 类型出现的位置，决定字符串、句柄等类型能否使用托管封送。
     /// </summary>
     private enum TypeUsage
@@ -2294,3 +3246,4 @@ public sealed class CBindingGenerator(CBindingGeneratorOptions options) : ClangC
         Nested,
     }
 }
+
