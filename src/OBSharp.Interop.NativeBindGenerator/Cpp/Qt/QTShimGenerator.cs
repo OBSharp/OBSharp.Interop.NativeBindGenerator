@@ -1,12 +1,9 @@
 using System.Globalization;
-using System.Text;
 using System.Text.RegularExpressions;
 
 using ClangSharp.Interop;
 
-using Humanizer;
-
-namespace OBSharp.Interop.NativeBindGenerator;
+namespace OBSharp.Interop.NativeBindGenerator.Cpp.Qt;
 
 /// <summary>
 /// Qt 专用 shim 生成器：在 <see cref="CppShimGenerator"/> 的通用 C 导出层之上，
@@ -18,7 +15,7 @@ namespace OBSharp.Interop.NativeBindGenerator;
 /// 句柄由 <c>qt_shim_disconnect</c> 断开并释放。
 /// 本生成器只产出 C 导出层，C# 绑定仍由 <see cref="C.CBindingGenerator"/> 统一完成。
 /// </remarks>
-public sealed partial class QTShimGenerator(QTShimGeneratorOptions options) : CppShimGenerator(options)
+public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IReadOnlyList<string> clangArguments) : CppShimGenerator(options, clangArguments)
 {
     /// <summary>
     /// <c>Q_OBJECT</c> 宏注入的元对象成员，不属于用户 API，必须跳过。
@@ -213,7 +210,7 @@ public sealed partial class QTShimGenerator(QTShimGeneratorOptions options) : Cp
     /// <summary>
     /// 通用成员发现之后，再为 QObject 派生类型补充信号连接导出。
     /// </summary>
-    protected override void DiscoverMembers(IEnumerable<CXCursor> declarations)
+    public override void DiscoverMembers(IEnumerable<CXCursor> declarations)
     {
         base.DiscoverMembers(declarations);
 
@@ -226,7 +223,7 @@ public sealed partial class QTShimGenerator(QTShimGeneratorOptions options) : Cp
     /// <summary>
     /// 在翻译单元释放前记录哪些宿主是 <c>QObject</c> 派生：输出阶段不能再访问 cursor。
     /// </summary>
-    protected override void DiscoverTypes(IEnumerable<CXCursor> declarations)
+    public override void DiscoverTypes(IEnumerable<CXCursor> declarations)
     {
         base.DiscoverTypes(declarations);
 
@@ -574,7 +571,7 @@ public sealed partial class QTShimGenerator(QTShimGeneratorOptions options) : Cp
     }
 
     private string ConnectionTypeName()
-        => options.ConnectionHandleTypeName;
+        => options.ConnectionTypeName;
 
     // ---- 输出 ----
 
@@ -715,12 +712,12 @@ public sealed partial class QTShimGenerator(QTShimGeneratorOptions options) : Cp
     /// <summary>
     /// 在基类产物之外，额外释放 Qt 专用的转换头文件。
     /// </summary>
-    protected override void WriteOutputs()
+    public override void WriteOutputs()
     {
         base.WriteOutputs();
 
         if (ShimOptions.WriteMarshaller)
-            QtShimMarshal.WriteTo(ShimOptions.Output.FullName);
+            QtShimMarshal.WriteTo(ShimOptions.NativeOutput.FullName);
     }
 
     /// <summary>
@@ -914,6 +911,8 @@ public sealed partial class QTShimGenerator(QTShimGeneratorOptions options) : Cp
         return matches > 1;
     }
 }
+
+
 
 
 

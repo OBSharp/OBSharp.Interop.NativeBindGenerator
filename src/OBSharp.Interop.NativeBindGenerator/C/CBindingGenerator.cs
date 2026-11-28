@@ -17,12 +17,12 @@ namespace OBSharp.Interop.NativeBindGenerator.C;
 /// <see cref="DiscoverExtensions"/>、<see cref="TryMapWrapper"/>、<see cref="EmitExtensionMember"/>
 /// 等扩展点接入，Qt 的 C# 绑定见 <c>QtCBindingGenerator</c>。
 /// </remarks>
-public class CBindingGenerator(CBindingGeneratorOptions options) : ClangCollector
+public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollector
 {
     private readonly Dictionary<string, string> _typeNameMap = new(options.TypeMap, StringComparer.Ordinal);
 
     /// <summary>
-    /// 由 <see cref="CBindingGeneratorOptions.TrimPrefixes"/> 推导出的「去掉下划线与大小写」形式，便于宽松匹配。
+    /// 由 <see cref="ICBindingGeneratorOptions.TrimPrefixes"/> 推导出的「去掉下划线与大小写」形式，便于宽松匹配。
     /// </summary>
     private readonly string[] _trimPrefixes = [.. options.TrimPrefixes
         .Where(prefix => prefix.Length is not 0)
@@ -292,7 +292,7 @@ public class CBindingGenerator(CBindingGeneratorOptions options) : ClangCollecto
     }
 
     /// <summary>
-    /// 函数所属的原生库：优先用清单记录，缺失时回退到 <see cref="CBindingGeneratorOptions.LibraryName"/>。
+    /// 函数所属的原生库：优先用清单记录，缺失时回退到 <see cref="ICBindingGeneratorOptions.LibraryName"/>。
     /// </summary>
     private string LibraryOf(string symbol)
         => _libraryBySymbol.TryGetValue(symbol, out string? library) ? library : options.LibraryName;
@@ -488,7 +488,7 @@ public class CBindingGenerator(CBindingGeneratorOptions options) : ClangCollecto
     }
 
     /// <summary>
-    /// 在 typedef 链上查找 <see cref="CBindingGeneratorOptions.TypeMap"/> 中的名称，处理 <c>const size_t</c> 等写法。
+    /// 在 typedef 链上查找 <see cref="ICBindingGeneratorOptions.TypeMap"/> 中的名称，处理 <c>const size_t</c> 等写法。
     /// </summary>
     private bool TryMapTypedef(CXType type, out string? mapped)
     {
@@ -715,7 +715,7 @@ public class CBindingGenerator(CBindingGeneratorOptions options) : ClangCollecto
         => prefix.Replace("_", "", StringComparison.Ordinal).ToUpperInvariant();
 
     /// <summary>
-    /// 按 <see cref="CBindingGeneratorOptions.TrimPrefixes"/> 逐个剥掉原生前缀，返回剩余部分。
+    /// 按 <see cref="ICBindingGeneratorOptions.TrimPrefixes"/> 逐个剥掉原生前缀，返回剩余部分。
     /// </summary>
     /// <remarks>
     /// 只用于派生<b>托管标识符</b>：原生符号名、<c>EntryPoint</c>、库名与注释仍然使用原始拼写。
@@ -2843,7 +2843,7 @@ public class CBindingGenerator(CBindingGeneratorOptions options) : ClangCollecto
         public string NativeName { get; } = nativeName;
 
         /// <remarks>
-        /// 剥掉 <see cref="CBindingGeneratorOptions.TrimPrefixes"/> 后的名字，只用于派生托管成员名。
+        /// 剥掉 <see cref="ICBindingGeneratorOptions.TrimPrefixes"/> 后的名字，只用于派生托管成员名。
         /// </remarks>
         public string TrimmedName { get; } = trimmedName;
         public HostInfo Host { get; } = host;
@@ -2930,4 +2930,6 @@ public class CBindingGenerator(CBindingGeneratorOptions options) : ClangCollecto
         Nested,
     }
 }
+
+
 

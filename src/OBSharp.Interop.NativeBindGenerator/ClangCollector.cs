@@ -5,8 +5,6 @@ using System.Runtime.InteropServices;
 
 using ClangSharp.Interop;
 
-using OBSharp.Interop.NativeBindGenerator.C;
-
 namespace OBSharp.Interop.NativeBindGenerator;
 
 public closed class ClangCollector
@@ -17,9 +15,9 @@ public closed class ClangCollector
     /// <param name="translationUnit"></param>
     /// <param name="cMode">是否仅收集 C 导出函数</param>
     /// <returns></returns>
-    protected static unsafe IReadOnlyList<CXCursor> CollectFunctions(CXTranslationUnit translationUnit, bool cMode)
+    protected unsafe IReadOnlyList<CXCursor> CollectFunctions(CXTranslationUnit translationUnit, bool cMode)
     {
-        VisitorContext context = new([]);
+        VisitorContext context = new(this, []);
         GCHandle handle = GCHandle.Alloc(context);
 
         try
@@ -186,9 +184,9 @@ public closed class ClangCollector
     /// </remarks>
     /// <param name="translationUnit">已构建的翻译单元</param>
     /// <returns>常量声明列表</returns>
-    protected static unsafe IReadOnlyList<CXCursor> CollectConstants(CXTranslationUnit translationUnit)
+    protected unsafe IReadOnlyList<CXCursor> CollectConstants(CXTranslationUnit translationUnit)
     {
-        VisitorContext context = new([]);
+        VisitorContext context = new(this, []);
         GCHandle handle = GCHandle.Alloc(context);
 
         try
@@ -212,12 +210,12 @@ public closed class ClangCollector
     /// <remarks>
     /// 由调用方在解析前设置一次，避免标准库与被包含的实现头里的常量进入导出列表。
     /// </remarks>
-    internal static IReadOnlyList<string>? SourceFiles { get; set; }
+    internal IReadOnlyList<FileInfo>? SourceFiles { get; init; }
 
     /// <summary>
     /// 声明是否来自 <see cref="SourceFiles"/>。
     /// </summary>
-    private static bool IsFromSourceFile(CXCursor cursor)
+    private bool IsFromSourceFile(CXCursor cursor)
     {
         if (SourceFiles is not { Count: > 0 } files)
             return true;
@@ -228,9 +226,9 @@ public closed class ClangCollector
             return false;
 
         string fullPath = Path.GetFullPath(path);
-        foreach (string source in files)
+        foreach (var source in files)
         {
-            if (string.Equals(fullPath, source, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(fullPath, source.FullName, StringComparison.OrdinalIgnoreCase))
                 return true;
         }
 
@@ -245,7 +243,7 @@ public closed class ClangCollector
 
         try
         {
-            if (IsConstantDeclaration(cursor) && IsFromSourceFile(cursor))
+            if (IsConstantDeclaration(cursor) && context.Collector.IsFromSourceFile(cursor))
                 context.Results.Add(cursor);
 
             return CXChildVisitResult.CXChildVisit_Recurse;
@@ -327,7 +325,7 @@ public closed class ClangCollector
     /// 收集 C 导出函数时可接受的名字前缀；为空表示接受全部 <c>extern "C"</c> 声明。
     /// </summary>
     /// <remarks>
-    /// <see cref="CppShimGenerator"/> 生成的 shim 头文件会把转换工具头文件一并包含进来，
+    /// <see cref="Cpp.CppShimGenerator"/> 生成的 shim 头文件会把转换工具头文件一并包含进来，
     /// 其内部的 <c>extern "C"</c> 函数（<c>CoTaskMemAlloc</c>、<c>ToC</c> 等）不是导出目标，
     /// 因此解析 shim 时把该前缀设为 shim 的导出前缀，只接受前缀命名的符号。
     /// </remarks>
@@ -389,10 +387,13 @@ public closed class ClangCollector
         };
 }
 
-file sealed class VisitorContext(List<CXCursor> results)
+file sealed class VisitorContext(ClangCollector collector, List<CXCursor> results)
 {
+    public ClangCollector Collector { get; } = collector;
+
     public List<CXCursor> Results { get; } = results;
 
     public Exception? Exception { get; set; }
 }
+
 

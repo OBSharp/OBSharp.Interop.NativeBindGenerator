@@ -3,7 +3,7 @@ using System.Text;
 namespace OBSharp.Interop.NativeBindGenerator;
 
 /// <summary>
-/// <see cref="CppShimGenerator"/> 使用的 native 侧转换工具（<c>cpp_shim_marshal.hpp</c>）。
+/// <see cref="Cpp.CppShimGenerator"/> 使用的 native 侧转换工具（<c>cpp_shim_marshal.hpp</c>）。
 /// </summary>
 /// <remarks>
 /// 头文件内容以 EmbeddedResource 形式随程序集发布，需要时才从资源流读取并写出，
@@ -51,3 +51,4 @@ internal static class CppShimMarshal
             new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
     }
 }
+

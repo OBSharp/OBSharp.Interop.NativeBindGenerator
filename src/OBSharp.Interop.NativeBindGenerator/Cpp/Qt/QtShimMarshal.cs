@@ -3,7 +3,7 @@ using System.Text;
 namespace OBSharp.Interop.NativeBindGenerator;
 
 /// <summary>
-/// <see cref="QTShimGenerator"/> 使用的 Qt 类型转换工具（<c>qt_shim_marshal.hpp</c>）。
+/// <see cref="Cpp.Qt.QTShimGenerator"/> 使用的 Qt 类型转换工具（<c>qt_shim_marshal.hpp</c>）。
 /// </summary>
 /// <remarks>
 /// 只包含 Qt 的 <c>QString</c> / <c>QList</c> 与 C 类型之间的借用式转换，不负责内存分配与释放：
@@ -52,3 +52,4 @@ internal static class QtShimMarshal
             new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
     }
 }
+

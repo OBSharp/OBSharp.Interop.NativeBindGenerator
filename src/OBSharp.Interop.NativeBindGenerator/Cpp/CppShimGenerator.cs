@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 
 using ClangSharp.Interop;
 
-namespace OBSharp.Interop.NativeBindGenerator;
+namespace OBSharp.Interop.NativeBindGenerator.Cpp;
 
 /// <summary>
 /// 把 C++ 类型转成 extern "C" 导出层，使 <see cref="C.CBindingGenerator"/> 能按纯 C 声明生成绑定。
@@ -19,9 +19,18 @@ namespace OBSharp.Interop.NativeBindGenerator;
 /// 派生类（如 <c>QTShimGenerator</c>）通过覆盖 <see cref="SkipMember"/>、<see cref="ScalarCType"/>、
 /// <see cref="BuildToCppExpression"/> 等钩子实现框架特化，而不必复制整套发现与输出逻辑。
 /// </remarks>
-public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCollector
+public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnlyList<string> clangArguments) : ClangCollector
 {
-    protected CppShimGeneratorOptions ShimOptions { get; } = options;
+    protected ICppShimGeneratorOptions ShimOptions { get; } = options;
+
+    /// <summary>
+    /// 原样传给 clang 的参数（<c>--</c> 之后的全部内容）。
+    /// </summary>
+    /// <remarks>
+    /// 不属于任何一条命令行选项，由命令在执行时传入，因此不放进 <see cref="ICppShimGeneratorOptions"/>。
+    /// </remarks>
+    private IReadOnlyList<string> PassthroughArguments { get; } = clangArguments;
+
     protected List<ShimTypeInfo> Types { get; } = [];
     protected List<ShimFunctionInfo> Functions { get; } = [];
     protected Dictionary<uint, ShimTypeInfo> TypeByKey { get; } = [];
@@ -33,136 +42,10 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
     private readonly Dictionary<string, string[]> _sourceLines = [];
 
     /// <summary>
-    /// 类型发现阶段使用的翻译单元：判断导出宏需要 token 化声明前缀。
-    /// </summary>
-    /// <remarks>
-    /// 只在发现阶段有效，<see cref="Generate"/> 释放翻译单元前必须清空，避免后续误用失效句柄。
-    /// </remarks>
-    private CXTranslationUnit _unit;
-
-    /// <summary>
-    /// 被绑定框架头文件的公共目录，用于把框架头与真正的系统头区分开。
-    /// </summary>
-    private string? _frameworkRoot;
-
-    /// <summary>
     /// 头文件里实际引用到的全部句柄类型名：已登记类型与临时换算类型都在此登记，按名字去重。
     /// </summary>
     protected HashSet<string> HandleDeclarations { get; } = [with(StringComparer.Ordinal)];
     protected List<GeneratedFile> Files { get; } = [];
-
-    /// <summary>
-    /// 扫描头文件并写出 shim 头文件、实现、PCH 与 CMake 清单。
-    /// </summary>
-    public void Generate()
-    {
-        LibClangLoader.Ensure();
-
-        string staging = CreateStagingDirectory("cpp-shim-scan-");
-        try
-        {
-            string tuPath = Path.Combine(staging, "scan.cpp");
-            using (StringWriter writer = CreateWriter())
-            {
-                foreach (string header in ShimOptions.Headers)
-                {
-                    // 临时翻译单元位于系统临时目录，因此头文件必须转成绝对路径
-                    writer.Write("#include \"");
-                    writer.Write(Path.GetFullPath(header).Replace('\\', '/'));
-                    writer.WriteLine("\"");
-                }
-
-                WriteTextFile(tuPath, writer.ToString());
-            }
-
-            CXIndex index = CXIndex.Create(false, false);
-            try
-            {
-                CXTranslationUnit unit = ParseUnit(index, tuPath);
-                if (unit.Handle == IntPtr.Zero)
-                    throw new InvalidOperationException("libclang 无法创建翻译单元，请检查 -- 之后的 clang 参数");
-
-                try
-                {
-                    if (ReportErrors(unit))
-                        throw new InvalidOperationException("clang 解析头文件时出现错误，已中止生成");
-
-                    // cursor 的生命周期绑定在翻译单元上，发现必须在其释放前完成
-                    _unit = unit;
-                    List<CXCursor> declarations = CollectTopLevel(unit);
-                    DiscoverTypes(declarations);
-                    DiscoverMembers(declarations);
-                }
-                finally
-                {
-                    _unit = default;
-                    unit.Dispose();
-                }
-            }
-            finally
-            {
-                index.Dispose();
-            }
-        }
-        finally
-        {
-            DeleteStagingDirectory(staging);
-        }
-
-        WriteOutputs();
-    }
-
-    /// <summary>
-    /// 解析 shim 头文件，返回可供 <see cref="C.CBindingGenerator"/> 使用的翻译单元。
-    /// </summary>
-    public CXTranslationUnit ParseShim()
-    {
-        LibClangLoader.Ensure();
-
-        // 只按 shim 导出前缀识别函数，避免转换工具头文件里的内部 extern "C" 函数被误收集；
-        // Qt 级别的公共导出（如断开连接函数）不带类前缀，按完整名单独放行
-        ExportNamePrefix = ShimOptions.ExportPrefix;
-        AdditionalExportNames = (ShimOptions as QTShimGeneratorOptions)?.DisconnectFunctionName is { Length: > 0 } disconnect
-            ? new HashSet<string>(StringComparer.Ordinal) { disconnect }
-            : new HashSet<string>(StringComparer.Ordinal);
-
-        // shim 头文件 include 了用户头文件、标准库与转换头；
-        // 常量只应从这两类头文件收集，否则会混入标准库的上千个常量
-        SourceFiles =
-        [
-            .. ShimOptions.Headers.Select(Path.GetFullPath),
-            Path.GetFullPath(Path.Combine(ShimOptions.Output.FullName, ShimOptions.BaseName + ".h")),
-        ];
-
-        string staging = CreateStagingDirectory("cpp-shim-parse-");
-        try
-        {
-            string headerName = ShimOptions.BaseName + ".h";
-            // shim 头文件里含 extern "C" 与 C++ 类型注释，必须以 C++ 方式解析
-            string tuPath = Path.Combine(staging, "shim.cpp");
-            WriteTextFile(
-                tuPath,
-                "#include \"" + Path.Combine(ShimOptions.Output.FullName, headerName).Replace('\\', '/') + "\"\r\n");
-
-            CXIndex index = CXIndex.Create(false, false);
-            try
-            {
-                CXTranslationUnit unit = ParseUnit(index, tuPath);
-                if (unit.Handle == IntPtr.Zero)
-                    throw new InvalidOperationException("libclang 无法解析 shim 头文件，请检查 -- 之后的 clang 参数");
-
-                return unit;
-            }
-            finally
-            {
-                index.Dispose();
-            }
-        }
-        finally
-        {
-            DeleteStagingDirectory(staging);
-        }
-    }
 
     // ---- 解析 ----
 
@@ -176,7 +59,7 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
 
     private ReadOnlySpan<string> ClangArguments()
     {
-        List<string> arguments = [.. ShimOptions.ClangArguments];
+        List<string> arguments = [.. PassthroughArguments];
         return arguments.ToArray();
     }
 
@@ -187,7 +70,7 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
     /// 通过 <c>VisitChildren</c> 遍历：<see cref="CXCursor.NumChildren"/> 在跳过函数体解析的翻译单元里返回 -1，
     /// 不能用下标访问子节点。
     /// </remarks>
-    private static List<CXCursor> CollectTopLevel(CXTranslationUnit unit)
+    public static List<CXCursor> CollectTopLevel(CXTranslationUnit unit)
     {
         DeclarationCollector collector = new();
         GCHandle handle = GCHandle.Alloc(collector);
@@ -228,29 +111,13 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
         return CXChildVisitResult.CXChildVisit_Continue;
     }
 
-    private static bool ReportErrors(CXTranslationUnit unit)
-    {
-        bool hasError = false;
-        uint count = unit.NumDiagnostics;
-        for (uint i = 0; i < count; i++)
-        {
-            using CXDiagnostic diagnostic = unit.GetDiagnostic(i);
-            if (diagnostic.Severity is CXDiagnosticSeverity.CXDiagnostic_Error or CXDiagnosticSeverity.CXDiagnostic_Fatal)
-            {
-                hasError = true;
-                Console.Error.WriteLine(diagnostic.Format(CXDiagnosticDisplayOptions.CXDiagnostic_DisplaySourceLocation));
-            }
-        }
-
-        return hasError;
-    }
 
     // ---- 类型发现 ----
 
     /// <summary>
     /// 收集可导出的记录类型：具名、完整定义、且不处于 private/protected 区。
     /// </summary>
-    protected virtual void DiscoverTypes(IEnumerable<CXCursor> declarations)
+    public virtual void DiscoverTypes(IEnumerable<CXCursor> declarations)
     {
         foreach (CXCursor declaration in declarations)
         {
@@ -651,7 +518,7 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
 
     // ---- 成员发现 ----
 
-    protected virtual void DiscoverMembers(IEnumerable<CXCursor> declarations)
+    public virtual void DiscoverMembers(IEnumerable<CXCursor> declarations)
     {
         foreach (ShimTypeInfo type in Types)
         {
@@ -751,7 +618,7 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
     /// 看不到宏体里的 <c>Q_CORE_EXPORT</c>；但同类里其他成员（<c>setAccessMode</c>）
     /// 直接带导出宏，足以证明该类的接口是按成员导出的。
     /// </remarks>
-    private bool HasConstructibleCtor(CXCursor definition, int count)
+    private static bool HasConstructibleCtor(CXCursor definition, int count)
     {
         bool blocked = false;
         for (int i = 0; i < count; i++)
@@ -768,13 +635,13 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
     /// <summary>
     /// 类型定义里是否有直接带导出宏的成员（含构造函数与析构函数）。
     /// </summary>
-    private bool HasExportedMemberType(CXCursor definition)
+    private static bool HasExportedMemberType(CXCursor definition)
         => definition.IsNull is false && HasExportedMember(definition);
 
     /// <summary>
     /// 类型定义里是否有直接带导出宏的成员。
     /// </summary>
-    private bool HasExportedMember(CXCursor definition)
+    private static bool HasExportedMember(CXCursor definition)
     {
         DeclarationCollector collector = new();
         GCHandle handle = GCHandle.Alloc(collector);
@@ -1229,14 +1096,14 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
     /// <summary>
     /// 被绑定头文件目录树的公共根，形如 <c>E:/.../include/</c>。
     /// </summary>
-    private string? FrameworkRoot => _frameworkRoot ??= ComputeFrameworkRoot();
+    private string? FrameworkRoot => field ??= ComputeFrameworkRoot();
 
     private string? ComputeFrameworkRoot()
     {
         List<string[]> segments = [];
-        foreach (string header in ShimOptions.Headers)
+        foreach (FileInfo header in ShimOptions.Headers)
         {
-            string? directory = Path.GetDirectoryName(Path.GetFullPath(header));
+            string? directory = Path.GetDirectoryName(Path.GetFullPath(header.FullName));
             if (directory is null)
                 continue;
 
@@ -1335,10 +1202,11 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
     /// <c>__declspec</c>，以宏展开位置为起点 token 化会得到空结果（QPolygon::translate 实测）；
     /// 由宏生成的成员（<c>QT_PERMISSION</c> 里的析构）名字则写在宏定义里，只有按拼写位置回读才看得到宏。
     /// </remarks>
-    private bool HasExportMacro(CXCursor declaration)
+    private static bool HasExportMacro(CXCursor declaration)
     {
+        CXTranslationUnit unit = declaration.TranslationUnit;
         // 翻译单元已释放（或未经发现阶段）时无法判定，按「有导出宏」处理，避免误删导出
-        if (_unit.Handle == IntPtr.Zero)
+        if (unit.Handle == IntPtr.Zero)
             return true;
 
         CXSourceRange nameRange = clang.Cursor_getSpellingNameRange(declaration, 0, 0);
@@ -1349,23 +1217,23 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
         if (line is 0)
             return false;
 
-        CXSourceRange scan = clang.getRange(_unit.GetLocation(file, line, 1), nameRange.Start);
+        CXSourceRange scan = clang.getRange(unit.GetLocation(file, line, 1), nameRange.Start);
         if (scan.IsNull)
             return false;
 
-        Span<CXToken> tokens = _unit.Tokenize(scan);
+        Span<CXToken> tokens = unit.Tokenize(scan);
         try
         {
             foreach (CXToken token in tokens)
             {
-                using CXString spelling = token.GetSpelling(_unit);
+                using CXString spelling = token.GetSpelling(unit);
                 if (ExportMacroRegex().IsMatch(spelling.CString))
                     return true;
             }
         }
         finally
         {
-            _unit.DisposeTokens(tokens);
+            unit.DisposeTokens(tokens);
         }
 
         return false;
@@ -1374,7 +1242,7 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
     /// <summary>
     /// 类型定义的声明前缀里是否出现导出宏；没有独立定义时返回 <c>false</c>。
     /// </summary>
-    private bool IsDefinitionExported(CXCursor declaration)
+    private static bool IsDefinitionExported(CXCursor declaration)
     {
         CXCursor definition = declaration.Definition;
         return definition.IsNull is false && definition.Equals(declaration) is false && HasExportMacro(definition);
@@ -2295,7 +2163,8 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
     }
 
     protected string UniqueSymbol(string name)
-    {        string candidate = name;
+    {
+        string candidate = name;
         int suffix = 1;
         while (!UsedSymbols.Add(candidate))
         {
@@ -2355,7 +2224,7 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
     /// 按导出上限把函数划分到若干共享库与源文件。
     /// </summary>
     /// <remarks>
-    /// 第一个库的名称即 <see cref="CppShimGeneratorOptions.TargetName"/>，后续库追加序号。
+    /// 第一个库的名称即 <see cref="ICppShimGeneratorOptions.NativeName"/>，后续库追加序号。
     /// </remarks>
     protected virtual List<ShimLibrary> PlanLibraries()
     {
@@ -2372,8 +2241,8 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
             {
                 libraryIndex++;
                 string name = libraryIndex is 1
-                    ? ShimOptions.TargetName
-                    : ShimOptions.TargetName + "." + libraryIndex.ToString(CultureInfo.InvariantCulture);
+                    ? ShimOptions.NativeName
+                    : ShimOptions.NativeName + "." + libraryIndex.ToString(CultureInfo.InvariantCulture);
 
                 library = new ShimLibrary(name, libraryIndex);
                 libraries.Add(library);
@@ -2396,7 +2265,7 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
         // 每个库至少要有一个翻译单元，否则 CMake 目标没有源文件
         if (libraries.Count is 0)
         {
-            ShimLibrary primary = new(ShimOptions.TargetName, 1);
+            ShimLibrary primary = new(ShimOptions.NativeName, 1);
             primary.Sources.Add(new ShimSource(1));
             libraries.Add(primary);
         }
@@ -2714,13 +2583,13 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
     private static bool IsUninstantiatedTemplateByCache(ShimTypeInfo type)
         => type.IsUninstantiatedTemplate;
 
-    protected virtual void WriteOutputs()
+    public virtual void WriteOutputs()
     {
-        Directory.CreateDirectory(ShimOptions.Output.FullName);
+        Directory.CreateDirectory(ShimOptions.NativeOutput.FullName);
 
-        string headerName = ShimOptions.BaseName + ".h";
-        string pchName = ShimOptions.BaseName + ".pch.h";
-        string cmakeName = ShimOptions.BaseName + ".cmake";
+        string headerName = ShimOptions.NativeName + ".h";
+        string pchName = ShimOptions.NativeName + ".pch.h";
+        string cmakeName = ShimOptions.NativeName + ".cmake";
 
         List<ShimLibrary> libraries = PlanLibraries();
 
@@ -2755,10 +2624,10 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
 
         // 写正文，再释放嵌入的转换头文件，最后清理本轮未产出的旧产物
         foreach (GeneratedFile file in Files)
-            WriteTextFile(Path.Combine(ShimOptions.Output.FullName, file.Name), file.Content);
+            WriteTextFile(Path.Combine(ShimOptions.NativeOutput.FullName, file.Name), file.Content);
 
         if (ShimOptions.WriteMarshaller)
-            CppShimMarshal.WriteTo(ShimOptions.Output.FullName);
+            CppShimMarshal.WriteTo(ShimOptions.NativeOutput.FullName);
 
         RemoveStaleOutputs([.. Files.Select(file => file.Name), CppShimMarshal.FileName]);
 
@@ -2777,8 +2646,8 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
     /// </remarks>
     protected virtual string SourceFileName(ShimLibrary library, ShimSource source, int libraryCount)
         => libraryCount is 1
-            ? ShimOptions.BaseName + "." + source.Index.ToString(CultureInfo.InvariantCulture) + ".cpp"
-            : ShimOptions.BaseName + "." + library.Index.ToString(CultureInfo.InvariantCulture)
+            ? ShimOptions.NativeName + "." + source.Index.ToString(CultureInfo.InvariantCulture) + ".cpp"
+            : ShimOptions.NativeName + "." + library.Index.ToString(CultureInfo.InvariantCulture)
                 + "." + source.Index.ToString(CultureInfo.InvariantCulture) + ".cpp";
 
     /// <summary>
@@ -2790,8 +2659,8 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
     /// </remarks>
     private string LibraryListVariableName()
     {
-        StringBuilder builder = new(ShimOptions.TargetName.Length);
-        foreach (char character in ShimOptions.TargetName.ToUpperInvariant())
+        StringBuilder builder = new(ShimOptions.NativeName.Length);
+        foreach (char character in ShimOptions.NativeName.ToUpperInvariant())
             builder.Append(char.IsLetterOrDigit(character) ? character : '_');
 
         return builder + "_LIBRARIES";
@@ -2825,7 +2694,7 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
     /// <param name="produced">本轮实际写出的文件名集合。</param>
     private void RemoveStaleOutputs(HashSet<string> produced)
     {
-        foreach (FileInfo file in ShimOptions.Output.EnumerateFiles("*", SearchOption.TopDirectoryOnly))
+        foreach (FileInfo file in ShimOptions.NativeOutput.EnumerateFiles("*", SearchOption.TopDirectoryOnly))
         {
             if (produced.Contains(file.Name))
                 continue;
@@ -2943,8 +2812,8 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
         using StringWriter writer = CreateWriter();
         writer.WriteLine("// 由 OBSharp.Interop.NativeBindGenerator 生成：C++ 类型的 C 导出层实现。");
         writer.WriteLine("// 所属库：" + library.Name + "，请勿手工修改。");
-        writer.WriteLine("#include \"" + ShimOptions.BaseName + ".pch.h\"");
-        writer.WriteLine("#include \"" + ShimOptions.BaseName + ".h\"");
+        writer.WriteLine("#include \"" + ShimOptions.NativeName + ".pch.h\"");
+        writer.WriteLine("#include \"" + ShimOptions.NativeName + ".h\"");
         writer.WriteLine();
 
         foreach (ShimFunctionInfo function in source.Functions)
@@ -3162,8 +3031,8 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
         writer.WriteLine("#pragma once");
         writer.WriteLine();
 
-        foreach (string header in ShimOptions.Headers)
-            writer.WriteLine("#include \"" + IncludePath(header) + "\"");
+        foreach (FileInfo header in ShimOptions.Headers)
+            writer.WriteLine("#include \"" + IncludePath(header.FullName) + "\"");
 
         return writer.ToString();
     }
@@ -3172,7 +3041,7 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
     /// PCH 与实现文件 preamble 里的头文件路径。
     /// </summary>
     /// <remarks>
-    /// 默认写绝对路径，保证任何构建系统都能直接解析；开启 <see cref="CppShimGeneratorOptions.RelativeIncludes"/>
+    /// 默认写绝对路径，保证任何构建系统都能直接解析；开启 <see cref="ICppShimGeneratorOptions.RelativeIncludes"/>
     /// 后改写为相对 native 产物目录的形式，便于 ccache 等编译缓存在不同目录、不同机器之间复用。
     /// </remarks>
     private string IncludePath(string header)
@@ -3181,7 +3050,7 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
             return header.Replace('\\', '/');
 
         string absolute = Path.GetFullPath(header);
-        string outputRoot = Path.GetFullPath(ShimOptions.Output.FullName);
+        string outputRoot = Path.GetFullPath(ShimOptions.NativeOutput.FullName);
         string relative = Path.GetRelativePath(outputRoot, absolute);
         return relative.Replace('\\', '/');
     }
@@ -3190,7 +3059,7 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
     /// CMake 清单：每个库一个共享库目标，并声明头文件搜索路径。
     /// </summary>
     /// <remarks>
-    /// 单个 PE 导出表上限是 65535 个符号，导出过多时按 <see cref="CppShimGeneratorOptions.MaxExportsPerLibrary"/>
+    /// 单个 PE 导出表上限是 65535 个符号，导出过多时按 <see cref="ICppShimGeneratorOptions.MaxExportsPerLibrary"/>
     /// 拆成多个目标，避免链接或运行时失败。
     /// </remarks>
     protected virtual string BuildCMake(List<ShimLibrary> libraries)
@@ -3461,6 +3330,10 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
         public string ToCppExpression { get; } = toCppExpression;
     }
 }
+
+
+
+
 
 
 

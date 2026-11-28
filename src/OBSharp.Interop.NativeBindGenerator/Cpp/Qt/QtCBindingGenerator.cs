@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Text;
 
 using ClangSharp.Interop;
 
@@ -9,9 +8,6 @@ using OBSharp.Interop.NativeBindGenerator.C;
 
 // 基类的嵌套类型（FunctionInfo、HostInfo 等）由 private protected 可见性守护，
 // 只有派生类能拿到；这里的别名只是为了少写前缀，不影响可见性
-using FunctionInfo = OBSharp.Interop.NativeBindGenerator.C.CBindingGenerator.FunctionInfo;
-using HostInfo = OBSharp.Interop.NativeBindGenerator.C.CBindingGenerator.HostInfo;
-using ParentGenerator = OBSharp.Interop.NativeBindGenerator.C.CBindingGenerator;
 
 namespace OBSharp.Interop.NativeBindGenerator.Cpp.Qt;
 
@@ -23,10 +19,10 @@ namespace OBSharp.Interop.NativeBindGenerator.Cpp.Qt;
 /// <c>qt_shim_connection* cpp_shim_X_connect_y(cpp_shim_X* self, cpp_shim_X_y_callback callback, void* user)</c>；
 /// 这类导出不能用「裸函数指针 + 用户数据」的通用封装表达，因此由本子类识别，
 /// 并生成为「接收 <see cref="System.Action{T}"/>、返回连接句柄」的成员。
-/// 连接句柄的释放函数是 <see cref="QtCBindingGeneratorOptions.DisconnectFunctionName"/>，
+/// 连接句柄的释放函数是 <see cref="IQtCBindingGeneratorOptions.DisconnectFunctionName"/>，
 /// 它不带类前缀，因而还要额外的导出放行与句柄类内的导入声明。
 /// </remarks>
-public sealed class QtCBindingGenerator(QtCBindingGeneratorOptions options) : CBindingGenerator(options)
+public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : CBindingGenerator(options)
 {
     /// <summary>
     /// 信号连接导出（返回句柄、接收回调与用户数据的函数）识别结果：键为原生符号名。

@@ -1,7 +1,3 @@
-using DotMake.CommandLine;
-
-using ClangSharp.Interop;
-
 using OBSharp.Interop.NativeBindGenerator.C;
 
 namespace OBSharp.Interop.NativeBindGenerator.Cpp;
@@ -13,32 +9,25 @@ namespace OBSharp.Interop.NativeBindGenerator.Cpp;
 /// 完整链路为 <see cref="CppShimGenerator"/> 产出 shim 头文件与实现 →
 /// 重新解析 shim 头文件 → <see cref="CBindingGenerator"/> 生成绑定 → <see cref="Wrap.CSharpWrapGenerator"/> 生成封装。
 /// </remarks>
-[CliCommand(
-    Name = "cpp",
-    Description = "为 C++ 类生成 C 导出层，再据此生成 C# 绑定",
-    TreatUnmatchedTokensAsErrors = false,
-    ShortFormAutoGenerate = CliNameAutoGenerate.None)]
-public class CppCommand : GenerationCommand
+public sealed class CppCommand : CppBaseCommand<CppCommandOptions, CppShimGenerator>
 {
-    /// <inheritdoc />
-    protected override void RunPipeline()
-    {
-        CppShimGeneratorOptions shimOptions = BuildShimOptions();
-        new CppShimGenerator(shimOptions).Generate();
+    protected override string Name => "cpp";
 
-        FileInfo manifest = new(Path.Combine(shimOptions.Output.FullName, shimOptions.LibraryManifestFileName));
+    protected override string? Description => "为 C++ 类生成 C 导出层，再据此生成 C# 绑定";
 
-        CXTranslationUnit unit = new CppShimGenerator(shimOptions).ParseShim();
-        try
+    protected override CppShimGenerator CreateGenerator(CppCommandOptions options, string[] passthroughArguments)
+        => new(options, passthroughArguments)
         {
-            CBindingGeneratorOptions bindingOptions = BuildBindingOptions(
-                manifest.Exists ? manifest : null);
-            new CBindingGenerator(bindingOptions).Invoke(unit);
-        }
-        finally
+            SourceFiles = options.Headers,
+        };
+
+    protected override CBindingGenerator CreateGenerator(CppCommandOptions options, FileInfo manifest)
+        => new(options with
         {
-            unit.Dispose();
-        }
-    }
+            LibraryManifest = manifest
+        })
+        {
+            SourceFiles = options.Headers
+        };
 }
 
