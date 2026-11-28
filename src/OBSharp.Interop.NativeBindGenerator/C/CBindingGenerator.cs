@@ -1426,6 +1426,26 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         => host.FileScopedDeclarations[typeName] = source;
 
     /// <summary>
+    /// 子类扩展点：登记一个独立的公开类型，写成 <c>&lt;类型名&gt;.g.d.cs</c>。
+    /// </summary>
+    /// <remarks>
+    /// 与 <see cref="AddFileScopedDeclaration"/> 相对：那种声明只能是 <c>file</c> 级、仅供宿主内部使用；
+    /// 需要被调用方直接引用的类型（例如事件参数）走这里，和其他类型定义一样单独成文件。
+    /// </remarks>
+    private protected void AddPublicType(string name, string source)
+        => _typeSources[name] = source;
+
+    /// <summary>
+    /// 子类扩展点：往宿主类型**内部**追加一段成员源码（字段、实例属性等）。
+    /// </summary>
+    /// <remarks>
+    /// 与 <see cref="AddFileScopedDeclaration"/> 的区别是位置：那个追加在文件末尾、类之外，
+    /// 只能写 <c>file</c> 级类型；实例字段必须落在类内，否则会成为类外的野声明。
+    /// </remarks>
+    private protected static void AddHostMember(HostInfo host, string source)
+        => host.Members.Add(source);
+
+    /// <summary>
     /// 取指针（或其 typedef）指向类型的拼写；不是指针时返回空串。
     /// </summary>
     private protected static string PointeeName(CXType type)
@@ -2583,8 +2603,10 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
                 continue;
 
             // 文件级辅助声明（信号连接的回调上下文类型）只写进宿主的**首个**文件：
-            // 它们在该文件内可见，与成员在哪个分片无关，同一宿主的多个分片不会重复定义
+            // 它们在该文件内可见，与成员在哪个分片无关，同一宿主的多个分片不会重复定义。
+            // 内容为空的条目只用于登记「已生成过」，不产生输出
             List<string> appendages = [.. host.FileScopedDeclarations
+                .Where(declaration => declaration.Value.Length is not 0)
                 .OrderBy(declaration => declaration.Key, StringComparer.Ordinal)
                 .Select(declaration => declaration.Value)];
 

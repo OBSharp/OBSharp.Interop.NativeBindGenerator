@@ -173,9 +173,18 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
             EmitConnectionHandleType,
             out _);
 
+        HostInfo host = ResolveHost(name, out string remainder);
+
+        // 导出符号形如 <类>_connect_<信号>：事件名只取最后那一段信号名。
+        // 识别阶段宿主表还没建立，remainder 往往就是整个符号，因此统一按 connect 段切开
+        int connectIndex = name.IndexOf("_connect_", StringComparison.Ordinal);
+        string signalName = EscapeIdentifier(
+            (connectIndex >= 0 ? name[(connectIndex + "_connect_".Length)..] : (remainder.Length is 0 ? name : remainder))
+                .Pascalize());
+
         return new ConnectionExport(
-            ResolveHost(name, out string remainder),
-            EscapeIdentifier((remainder.Length is 0 ? TrimPrefix(name) : remainder).Pascalize()),
+            host,
+            signalName,
             name,
             callbackSpelling,
             callbackParameters)
@@ -183,6 +192,10 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
             HandleName = handleName,
             HandleKey = handleKey,
             HandleNativeName = NativeSpellingOf(handleKey),
+            // 无参信号不需要承载数据，直接复用 System.EventArgs，不为它生成类型
+            EventArgsTypeName = callbackParameters.Count is 0
+                ? "global::System.EventArgs"
+                : signalName + "EventArgs",
         };
     }
 
@@ -195,10 +208,15 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
         if (_connectionExports.TryGetValue(info.NativeName, out ConnectionExport? connection) is false)
             return null;
 
-        // 连接导出的首参是宿主、第二参是函数指针，按角色看会被判成 setter；
-        // 基类在属性/访问器分流之前调用本扩展点，正是为了避免这一点
-        string memberName = AllocateExtensionMemberName(info.Host, info.ManagedName);
+        // 信号在托管侧是事件：名字去掉导出层的 connect 动词，直接就是信号名（Finished、StateChanged）
+        string eventName = connection.MemberName;
+        string memberName = AllocateExtensionMemberName(info.Host, eventName);
         _connectionsNeedingDisconnect.Add(connection.HandleName);
+
+        // 事件参数是公开类型、单独成文件；事件本身还要依赖「委托 → 连接」表，每个宿主只声明一次
+        EmitEventArgsType(connection);
+        EmitConnectionState(info.Host, connection.HandleName);
+
         return EmitConnection(connection, info.Host, memberName, info.ImportName);
     }
 
@@ -258,21 +276,20 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
     }
 
     /// <summary>
-    /// 生成信号连接的托管封装：公开方法（接收 <c>Action&lt;...&gt;</c>、返回连接句柄）、
-    /// 封送转发函数，以及追加到文件末尾的上下文类型。
+    /// 生成信号事件：<c>public event EventHandler&lt;TEventArgs&gt; Xxx</c>，
+    /// <c>add/remove</c> 分别建立与断开一条原生连接。
     /// </summary>
     /// <remarks>
-    /// 托管侧不再暴露裸函数指针与用户数据：
+    /// 每次 <c>+=</c> 都建立一条独立的原生连接，<c>-=</c> 只断开与该委托对应的最近一条，
+    /// 因此订阅次数与原生连接数始终一致，语义直观。
     /// <list type="bullet">
-    /// <item>上下文随<strong>连接句柄</strong>存活：原生在连接期间一直持有用户数据指针，托管上下文因此必须
-    /// 活到连接释放为止。<c>GCHandle</c> 在连接成功后交给句柄保管，断开连接时一并解除固定；
-    /// 连接失败则立即回收，不滞留任何对象。</item>
-    /// <item>转发函数带 <see cref="System.Runtime.InteropServices.UnmanagedCallersOnlyAttribute"/>，形参与原生
-    /// 回调原型逐一对齐。托管回调在原生栈上同步执行，异常既不能跨过托管边界，也不允许静默吞掉：
-    /// 捕获后交给 <see cref="AppDomain.UnhandledException"/>，走进程兜底处理。</item>
+    /// <item>上下文随<strong>连接句柄</strong>存活：原生在连接期间一直持有用户数据指针，
+    /// <c>GCHandle</c> 在连接成功后交给句柄保管，断开时一并解除固定。</item>
+    /// <item>转发函数带 <see cref="System.Runtime.InteropServices.UnmanagedCallersOnlyAttribute"/>，
+    /// 形参与原生回调原型逐一对齐；处理器抛出的异常不跨托管边界，交给
+    /// <see cref="AppDomain.UnhandledException"/> 走进程兜底。</item>
     /// </list>
-    /// 每条连接各自一个 <c>file</c> 级上下文类型，类型名带方法名，同一宿主上的多条连接因此不会互相覆盖；
-    /// 宿主拆到多个文件时也不会重复定义。
+    /// 事件的 <c>sender</c> 是宿主自身；回调形参映射到事件参数对象的只读属性。
     /// </remarks>
     private string EmitConnection(ConnectionExport connection, HostInfo hostInfo, string memberName, string importName)
     {
@@ -281,7 +298,11 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
 
         string contextType = "_" + connection.HandleName + EscapeIdentifier(memberName) + "Context";
         string forwardName = contextType.TrimStart('_') + "Forward";
-        string callbackType = ActionType(parameters);
+        string eventArgsType = connection.EventArgsTypeName;
+        string handlerType = "global::System.EventHandler<" + eventArgsType + ">";
+        string handleType = connection.HandleName;
+        // 事件源就是宿主自身：原生把连接时传入的 self 视作信号发出者
+        string senderType = hostInfo.Name;
 
         // 回调形参按位置合成 argN：回调 typedef 里不一定写了形参名
         string parameterDeclarations = string.Join(
@@ -294,26 +315,29 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
             Enumerable.Range(1, parameters.Count).Select(index => "arg" + index.ToString(CultureInfo.InvariantCulture)));
 
         writer.WriteLine("/// <summary>");
-        writer.Write("/// 通过原生 <c>");
+        writer.Write("/// 原生信号 <c>");
         writer.Write(XmlEscape(connection.NativeName));
-        writer.WriteLine("</c> 把托管回调挂到原生事件上，并返回连接句柄。");
+        writer.WriteLine("</c> 对应的托管事件。");
         writer.WriteLine("/// </summary>");
         writer.WriteLine("/// <remarks>");
-        writer.WriteLine("/// 回调上下文随连接句柄存活，直到句柄释放；回调抛出的异常不会跨过托管边界，");
-        writer.WriteLine("/// 而是交给 <c>AppDomain.UnhandledException</c>，由进程的最终兜底处理。");
+        writer.WriteLine("/// 每次订阅建立一条原生连接，退订按委托查表释放对应的那一条；");
+        writer.WriteLine("/// 处理器抛出的异常不会跨过托管边界，而是交给 <c>AppDomain.UnhandledException</c>。");
         writer.WriteLine("/// </remarks>");
-        writer.Write("public ");
-        writer.Write(connection.HandleName);
+        writer.Write("public event ");
+        writer.Write(handlerType);
         writer.Write(' ');
-        writer.Write(memberName);
-        writer.WriteLine("(" + callbackType + " callback)");
+        writer.WriteLine(memberName);
         writer.WriteLine("{");
-        writer.Write("    ");
+        writer.WriteLine("    add");
+        writer.WriteLine("    {");
+        writer.WriteLine("        ArgumentNullException.ThrowIfNull(value);");
+        writer.WriteLine();
+        writer.Write("        ");
         writer.Write(contextType);
-        writer.WriteLine(" context = new(callback);");
-        writer.WriteLine("    var user = global::System.Runtime.InteropServices.GCHandle.Alloc(context);");
-        writer.Write("    ");
-        writer.Write(connection.HandleName);
+        writer.WriteLine(" context = new(value, this);");
+        writer.WriteLine("        var user = global::System.Runtime.InteropServices.GCHandle.Alloc(context);");
+        writer.Write("        ");
+        writer.Write(handleType);
         writer.Write(" connection = ");
         writer.Write(importName);
         writer.Write("(this, &");
@@ -321,16 +345,61 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
         writer.Write(", global::System.Runtime.InteropServices.GCHandle.ToIntPtr(user));");
         writer.WriteLine();
         writer.WriteLine();
-        writer.WriteLine("    // 连接失败时原生侧没有持有上下文，立即回收，不滞留任何对象");
-        writer.WriteLine("    if (connection.IsInvalid)");
-        writer.WriteLine("    {");
-        writer.WriteLine("        user.Free();");
-        writer.WriteLine("        return connection;");
+        writer.WriteLine("        // 连接失败时原生侧没有持有上下文，立即回收，不滞留任何对象");
+        writer.WriteLine("        if (connection.IsInvalid)");
+        writer.WriteLine("        {");
+        writer.WriteLine("            user.Free();");
+        writer.WriteLine("            return;");
+        writer.WriteLine("        }");
+        writer.WriteLine();
+        writer.WriteLine("        // 上下文改由句柄回收；按委托追加一条，与 C# 原生事件一样按订阅次数计");
+        writer.WriteLine("        connection.Context = user;");
+        writer.WriteLine("        _signalConnections.AddOrUpdate(");
+        writer.WriteLine("            value,");
+        writer.WriteLine("            _ => [connection],");
+        writer.WriteLine("            (_, existing) => [.. existing, connection]);");
         writer.WriteLine("    }");
         writer.WriteLine();
-        writer.WriteLine("    // 连接成功：上下文改由句柄回收，断开连接时一并解除固定");
-        writer.WriteLine("    connection.Context = user;");
-        writer.WriteLine("    return connection;");
+        writer.WriteLine("    remove");
+        writer.WriteLine("    {");
+        writer.WriteLine("        if (value is null)");
+        writer.WriteLine("            return;");
+        writer.WriteLine();
+        writer.Write("        ");
+        writer.Write(handleType);
+        writer.WriteLine("? connection = null;");
+        writer.WriteLine();
+        writer.WriteLine("        // 只移除最近一次订阅对应的连接");
+        writer.WriteLine("        while (_signalConnections.TryRemove(value, out global::System.Collections.Immutable.ImmutableArray<");
+        writer.Write(handleType);
+        writer.WriteLine("> existing))");
+        writer.WriteLine("        {");
+        writer.WriteLine("            if (existing.IsDefaultOrEmpty)");
+        writer.WriteLine("                return;");
+        writer.WriteLine();
+        writer.WriteLine("            connection = existing[^1];");
+        writer.WriteLine();
+        writer.WriteLine("            // 还有别的订阅者就把剩下的放回去；期间若有新订阅插入，合并后一起放回");
+        writer.WriteLine("            if (existing.Length > 1)");
+        writer.WriteLine("            {");
+        writer.Write("                global::System.Collections.Immutable.ImmutableArray<");
+        writer.Write(handleType);
+        writer.WriteLine("> rest = existing.RemoveAt(existing.Length - 1);");
+        writer.WriteLine("                _signalConnections.AddOrUpdate(");
+        writer.WriteLine("                    value,");
+        writer.WriteLine("                    _ => rest,");
+        writer.WriteLine("                    (_, current) => current.IsDefaultOrEmpty ? rest : [.. rest, .. current]);");
+        writer.WriteLine("            }");
+        writer.WriteLine();
+        writer.WriteLine("            break;");
+        writer.WriteLine("        }");
+        writer.WriteLine();
+        writer.WriteLine("        if (connection is null)");
+        writer.WriteLine("            return;");
+        writer.WriteLine();
+        writer.WriteLine("        // 释放即断开原生连接并回收上下文");
+        writer.WriteLine("        connection.Dispose();");
+        writer.WriteLine("    }");
         writer.WriteLine("}");
         writer.WriteLine();
         WriteConnectionForwarder(
@@ -339,6 +408,8 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
             parameters,
             contextType,
             forwardName,
+            eventArgsType,
+            hostInfo.Name,
             parameterDeclarations,
             argumentNames);
 
@@ -348,17 +419,25 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
         appendage.WriteLine("/// <summary>");
         appendage.Write("/// 原生 <c>");
         appendage.Write(XmlEscape(connection.NativeName));
-        appendage.WriteLine("</c> 的回调上下文：持有托管回调，由连接句柄保管到连接释放为止。");
+        appendage.Write("</c> 的回调上下文：持有托管委托，由连接句柄保管到连接释放为止。");
+        appendage.WriteLine();
         appendage.WriteLine("/// </summary>");
         appendage.Write("file sealed class ");
         appendage.Write(contextType);
         appendage.Write('(');
-        appendage.Write(callbackType);
-        appendage.WriteLine(" callback)");
+        appendage.Write(handlerType);
+        appendage.WriteLine(" handler, " + senderType + " sender)");
         appendage.WriteLine("{");
         appendage.Write("    public ");
-        appendage.Write(callbackType);
-        appendage.WriteLine(" Callback { get; } = callback;");
+        appendage.Write(handlerType);
+        appendage.WriteLine(" Handler { get; } = handler;");
+        appendage.WriteLine();
+        appendage.WriteLine("    /// <summary>");
+        appendage.WriteLine("    /// 事件源：就是订阅时的宿主实例，转发函数直接把它作为 <c>sender</c> 传出。");
+        appendage.WriteLine("    /// </summary>");
+        appendage.Write("    public ");
+        appendage.Write(senderType);
+        appendage.WriteLine(" Sender { get; } = sender;");
         appendage.WriteLine("}");
 
         // 异常兜底入口：与上下文类型同文件（file 类型只在该文件内可见），供转发函数调用
@@ -386,18 +465,93 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
     }
 
     /// <summary>
-    /// 托管回调类型：<c>Action&lt;T1, ..., Tn&gt;</c>，无参数时为 <c>System.Action</c>。
+    /// 生成事件参数类型：<c>EventHandler&lt;TEventArgs&gt;</c> 的 <c>TEventArgs</c>，单独写成公开类型文件。
     /// </summary>
     /// <remarks>
-    /// 委托类型只支持到十六个类型参数（<c>Action`16</c>），更多形参没有可用的异构委托。
+    /// 用主构造函数承接全部只读属性，调用方可直接看到每个值来自信号的哪个形参；
+    /// 类型本身不可变，原生每触发一次就新建一个实例。
+    /// 信号没有形参时不需要承载数据，直接复用 <c>System.EventArgs</c>，不另生成类型。
     /// </remarks>
-    private static string ActionType(List<CallbackParameter> parameters)
-        => parameters.Count switch
+    private void EmitEventArgsType(ConnectionExport connection)
+    {
+        List<CallbackParameter> parameters = connection.Parameters;
+        if (parameters.Count is 0)
+            return;
+
+        string propertyList = string.Join(
+            ", ",
+            parameters.Select((
+                parameter,
+                index) => parameter.ManagedType + " arg" + (index + 1).ToString(CultureInfo.InvariantCulture)));
+
+        using StringWriter writer = CreateWriter();
+        writer.WriteLine("/// <summary>");
+        writer.Write("/// 信号 <c>");
+        writer.Write(XmlEscape(connection.NativeName));
+        writer.Write("</c> 的事件参数。");
+        writer.WriteLine();
+        writer.WriteLine("/// </summary>");
+        writer.WriteLine("/// <remarks>");
+        writer.WriteLine("/// 属性由主构造函数初始化，实例创建后不可变：同一份参数不会被后续触发改写。");
+        writer.WriteLine("/// </remarks>");
+        writer.Write("public sealed class ");
+        writer.Write(connection.EventArgsTypeName);
+        writer.WriteLine("(" + propertyList + ") : global::System.EventArgs");
+        writer.WriteLine("{");
+        for (int i = 0; i < parameters.Count; i++)
         {
-            0 => "global::System.Action",
-            1 => "global::System.Action<" + parameters[0].ManagedType + ">",
-            _ => "global::System.Action<" + string.Join(", ", parameters.Select(parameter => parameter.ManagedType)) + ">",
-        };
+            int position = i + 1;
+            CallbackParameter parameter = parameters[i];
+            writer.WriteLine("    /// <summary>");
+            writer.Write("    /// 信号的形参 ");
+            writer.Write(position.ToString(CultureInfo.InvariantCulture));
+            writer.Write("，原生类型 <c>");
+            writer.Write(XmlEscape(parameter.NativeSpelling));
+            writer.WriteLine("</c>。");
+            writer.WriteLine("    /// </summary>");
+            writer.Write("    public ");
+            writer.Write(parameter.ManagedType);
+            writer.Write(' ');
+            writer.Write("Arg" + position.ToString(CultureInfo.InvariantCulture));
+            writer.WriteLine(" { get; } = arg" + position.ToString(CultureInfo.InvariantCulture) + ";");
+            if (position < parameters.Count)
+                writer.WriteLine();
+        }
+
+        writer.Write("}");
+        AddPublicType(connection.EventArgsTypeName, writer.ToString());
+    }
+
+    /// <summary>
+    /// 生成事件所需的「委托 → 连接」表与同步门，每个宿主只声明一次。
+    /// </summary>
+    /// <remarks>
+    /// 每次 <c>+=</c> 建一条连接、以委托为键记进表里，<c>-=</c> 用同一个委托查回并释放它。
+    /// 表是该宿主实例的成员，随宿主首个文件输出。
+    /// </remarks>
+    private void EmitConnectionState(HostInfo host, string handleName)
+    {
+        if (host.FileScopedDeclarations.ContainsKey("$signalState"))
+            return;
+
+        // 实例字段必须写在类内，不能走文件末尾的 file 级追加
+        using StringWriter writer = CreateWriter();
+        writer.WriteLine("/// <summary>");
+        writer.WriteLine("/// 委托 → 它建立的连接（按订阅顺序）。");
+        writer.WriteLine("/// </summary>");
+        writer.WriteLine("/// <remarks>");
+        writer.WriteLine("/// 与 C# 原生事件一致：同一处理器订阅几次就有几条连接，退订各移除一条。");
+        writer.WriteLine("/// 用不可变数组而不是 List，退订时数组随元素减少而收缩；");
+        writer.WriteLine("/// 订阅/退订本就不频繁，这点分配交给 GC 即可。");
+        writer.WriteLine("/// </remarks>");
+        writer.Write("private readonly global::System.Collections.Concurrent.ConcurrentDictionary<global::System.Delegate, global::System.Collections.Immutable.ImmutableArray<");
+        writer.Write(handleName);
+        writer.WriteLine(">> _signalConnections = new();");
+
+        AddHostMember(host, writer.ToString());
+        AddFileScopedDeclaration(host, "$signalState", "");
+    }
+
 
     /// <summary>
     /// 转发函数：取回上下文、调用托管回调，异常一律交给
@@ -414,6 +568,8 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
         List<CallbackParameter> parameters,
         string contextType,
         string forwardName,
+        string eventArgsType,
+        string senderType,
         string parameterDeclarations,
         string argumentNames)
     {
@@ -431,8 +587,10 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
         writer.WriteLine();
         writer.WriteLine("    try");
         writer.WriteLine("    {");
-        writer.Write("        context.Callback(");
-        writer.Write(argumentNames);
+        // sender 就是宿主本身：上下文在订阅时已经捕获了它，转发函数不再做任何托管分配
+        writer.Write("        context.Handler(");
+        writer.Write("context.Sender, ");
+        writer.Write(EventArgsExpression(eventArgsType, parameters));
         writer.WriteLine(");");
         writer.WriteLine("    }");
         writer.WriteLine("    catch (Exception exception)");
@@ -444,6 +602,18 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
         writer.WriteLine("    }");
         writer.WriteLine("}");
     }
+
+    /// <summary>
+    /// 事件参数的构造表达式：有形参时新建事件参数对象，无形参时复用 <see cref="EventArgs.Empty"/>。
+    /// </summary>
+    private static string EventArgsExpression(string eventArgsType, List<CallbackParameter> parameters)
+        => parameters.Count is 0
+            ? "global::System.EventArgs.Empty"
+            : "new " + eventArgsType + "("
+                + string.Join(
+                    ", ",
+                    Enumerable.Range(1, parameters.Count).Select(index => "arg" + index.ToString(CultureInfo.InvariantCulture)))
+                + ")";
 
     /// <summary>
     /// 回调形参：托管类型与原生拼写。
@@ -504,5 +674,16 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
         /// 连接句柄的原生类型名（<c>qt_shim_connection</c>），生成代码只以注释形式提及。
         /// </summary>
         public required string HandleNativeName { get; init; }
+
+        /// <summary>
+        /// 该信号的事件参数类型名（公开类型，单独写成 <c>&lt;类型名&gt;.g.d.cs</c>）。
+        /// </summary>
+        /// <remarks>
+        /// 由信号名派生，例如 <c>StateChangedEventArgs</c>；信号没有形参时用不到该名字。
+        /// </remarks>
+        public string EventArgsTypeName { get; init; } = "global::System.EventArgs";
     }
 }
+
+
+
