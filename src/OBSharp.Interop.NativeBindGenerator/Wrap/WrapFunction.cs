@@ -1,4 +1,4 @@
-namespace OBSharp.Interop.NativeBindGenerator;
+namespace OBSharp.Interop.NativeBindGenerator.Wrap;
 
 /// <summary>
 /// 一个待生成的封装方法或属性访问器。

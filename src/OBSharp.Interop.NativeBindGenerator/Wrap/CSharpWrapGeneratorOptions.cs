@@ -1,4 +1,4 @@
-namespace OBSharp.Interop.NativeBindGenerator;
+namespace OBSharp.Interop.NativeBindGenerator.Wrap;
 
 /// <summary>
 /// 托管封装代码生成（阶段 3）的选项。

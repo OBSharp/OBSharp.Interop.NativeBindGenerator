@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace OBSharp.Interop.NativeBindGenerator;
+namespace OBSharp.Interop.NativeBindGenerator.Wrap;
 
 /// <summary>
 /// 把阶段 2 的 <c>LibraryImport</c> 声明包装成公共 API，并按需把指针 + 长度参数对绑定为 Span 视图。

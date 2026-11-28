@@ -1,4 +1,4 @@
-namespace OBSharp.Interop.NativeBindGenerator;
+namespace OBSharp.Interop.NativeBindGenerator.Wrap;
 
 /// <summary>
 /// 一个待生成的托管属性。

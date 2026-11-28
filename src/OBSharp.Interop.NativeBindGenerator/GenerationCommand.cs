@@ -2,6 +2,8 @@ using DotMake.CommandLine;
 
 using ClangSharp.Interop;
 
+using OBSharp.Interop.NativeBindGenerator.C;
+
 namespace OBSharp.Interop.NativeBindGenerator;
 
 /// <summary>

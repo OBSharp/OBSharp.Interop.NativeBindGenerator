@@ -1,4 +1,4 @@
-namespace OBSharp.Interop.NativeBindGenerator;
+namespace OBSharp.Interop.NativeBindGenerator.Wrap;
 
 /// <summary>
 /// 返回 Span 时的局部变量与类型信息。

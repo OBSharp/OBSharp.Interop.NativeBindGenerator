@@ -2,14 +2,16 @@ using DotMake.CommandLine;
 
 using ClangSharp.Interop;
 
-namespace OBSharp.Interop.NativeBindGenerator;
+using OBSharp.Interop.NativeBindGenerator.C;
+
+namespace OBSharp.Interop.NativeBindGenerator.Cpp;
 
 /// <summary>
 /// C++ 流程：先为 C++ 类生成 extern "C" 导出层，再据此生成 C# 绑定。
 /// </summary>
 /// <remarks>
 /// 完整链路为 <see cref="CppShimGenerator"/> 产出 shim 头文件与实现 →
-/// 重新解析 shim 头文件 → <see cref="CBindingGenerator"/> 生成绑定 → <see cref="CSharpWrapGenerator"/> 生成封装。
+/// 重新解析 shim 头文件 → <see cref="CBindingGenerator"/> 生成绑定 → <see cref="Wrap.CSharpWrapGenerator"/> 生成封装。
 /// </remarks>
 [CliCommand(
     Name = "cpp",
@@ -39,3 +41,4 @@ public class CppCommand : GenerationCommand
         }
     }
 }
+

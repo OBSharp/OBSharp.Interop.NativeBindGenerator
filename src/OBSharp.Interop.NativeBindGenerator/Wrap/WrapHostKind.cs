@@ -1,4 +1,4 @@
-namespace OBSharp.Interop.NativeBindGenerator;
+namespace OBSharp.Interop.NativeBindGenerator.Wrap;
 
 /// <summary>
 /// 宿主类型形态，决定封装 partial 声明的关键字。

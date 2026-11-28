@@ -1,5 +1,9 @@
 using DotMake.CommandLine;
 
+using OBSharp.Interop.NativeBindGenerator.C;
+using OBSharp.Interop.NativeBindGenerator.Cpp;
+using OBSharp.Interop.NativeBindGenerator.Cpp.Qt;
+
 namespace OBSharp.Interop.NativeBindGenerator;
 
 /// <summary>

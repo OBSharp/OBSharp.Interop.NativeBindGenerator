@@ -2,7 +2,9 @@ using DotMake.CommandLine;
 
 using ClangSharp.Interop;
 
-namespace OBSharp.Interop.NativeBindGenerator;
+using OBSharp.Interop.NativeBindGenerator.Cpp;
+
+namespace OBSharp.Interop.NativeBindGenerator.Cpp.Qt;
 
 /// <summary>
 /// Qt 流程：在 C++ 导出层的基础上追加 Qt 特化，再生成 C# 绑定。

@@ -1,4 +1,6 @@
-namespace OBSharp.Interop.NativeBindGenerator;
+using OBSharp.Interop.NativeBindGenerator.C;
+
+namespace OBSharp.Interop.NativeBindGenerator.Cpp.Qt;
 
 /// <summary>
 /// Qt 流程的 C# 绑定选项：在通用选项之上补充信号连接特有的配置。

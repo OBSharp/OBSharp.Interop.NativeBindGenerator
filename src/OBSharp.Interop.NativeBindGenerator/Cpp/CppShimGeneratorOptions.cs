@@ -65,7 +65,7 @@ public class CppShimGeneratorOptions
     /// 导出符号到所属库名的映射清单文件名。
     /// </summary>
     /// <remarks>
-    /// <see cref="CBindingGenerator"/> 读取该清单，为每个函数生成指向正确库的 <c>LibraryImport</c>。
+    /// <see cref="C.CBindingGenerator"/> 读取该清单，为每个函数生成指向正确库的 <c>LibraryImport</c>。
     /// </remarks>
     public string LibraryManifestFileName { get; set; } = "cpp_shim_libraries.txt";
 
@@ -86,3 +86,4 @@ public class CppShimGeneratorOptions
     /// </remarks>
     public bool Quiet { get; set; }
 }
+

@@ -5,7 +5,15 @@ using ClangSharp.Interop;
 
 using Humanizer;
 
-namespace OBSharp.Interop.NativeBindGenerator;
+using OBSharp.Interop.NativeBindGenerator.C;
+
+// 基类的嵌套类型（FunctionInfo、HostInfo 等）由 private protected 可见性守护，
+// 只有派生类能拿到；这里的别名只是为了少写前缀，不影响可见性
+using FunctionInfo = OBSharp.Interop.NativeBindGenerator.C.CBindingGenerator.FunctionInfo;
+using HostInfo = OBSharp.Interop.NativeBindGenerator.C.CBindingGenerator.HostInfo;
+using ParentGenerator = OBSharp.Interop.NativeBindGenerator.C.CBindingGenerator;
+
+namespace OBSharp.Interop.NativeBindGenerator.Cpp.Qt;
 
 /// <summary>
 /// Qt 流程的 C# 绑定生成器：在通用绑定之上处理信号连接导出。

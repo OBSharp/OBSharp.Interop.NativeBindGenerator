@@ -16,7 +16,7 @@ namespace OBSharp.Interop.NativeBindGenerator;
 /// 输出形态沿用旧 <c>CppRedirectGenerator</c> 的 Qt 约定：
 /// 信号不再作为普通成员导出，而是生成 <c>connect_信号名</c> 导出与独立的连接句柄，
 /// 句柄由 <c>qt_shim_disconnect</c> 断开并释放。
-/// 本生成器只产出 C 导出层，C# 绑定仍由 <see cref="CBindingGenerator"/> 统一完成。
+/// 本生成器只产出 C 导出层，C# 绑定仍由 <see cref="C.CBindingGenerator"/> 统一完成。
 /// </remarks>
 public sealed partial class QTShimGenerator(QTShimGeneratorOptions options) : CppShimGenerator(options)
 {
@@ -914,5 +914,6 @@ public sealed partial class QTShimGenerator(QTShimGeneratorOptions options) : Cp
         return matches > 1;
     }
 }
+
 
 

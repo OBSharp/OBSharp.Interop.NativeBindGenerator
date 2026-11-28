@@ -2,7 +2,7 @@ using DotMake.CommandLine;
 
 using ClangSharp.Interop;
 
-namespace OBSharp.Interop.NativeBindGenerator;
+namespace OBSharp.Interop.NativeBindGenerator.C;
 
 /// <summary>
 /// 纯 C 流程：直接解析 C 头文件并生成 C# 绑定。

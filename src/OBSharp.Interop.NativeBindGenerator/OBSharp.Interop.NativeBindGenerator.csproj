@@ -17,9 +17,13 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- native 侧转换头文件随程序集发布，需要时从资源流释放到输出目录 -->
-    <EmbeddedResource Include="cpp_shim_marshal.hpp" />
-    <EmbeddedResource Include="qt_shim_marshal.hpp" />
+    <!-- native 侧转换头文件随程序集发布，需要时从资源流释放到输出目录。
+         资源名由「命名空间 + 文件名」决定，文件的命名空间已随目录变化，
+         这里用 LogicalName 固定下来，免得改目录时又要同步资源名字符串。 -->
+    <EmbeddedResource Include="Cpp/cpp_shim_marshal.hpp"
+      LogicalName="OBSharp.Interop.NativeBindGenerator.Cpp.cpp_shim_marshal.hpp" />
+    <EmbeddedResource Include="Cpp/Qt/qt_shim_marshal.hpp"
+      LogicalName="OBSharp.Interop.NativeBindGenerator.Cpp.Qt.qt_shim_marshal.hpp" />
   </ItemGroup>
 
 </Project>

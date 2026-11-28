@@ -5,7 +5,9 @@ using ClangSharp.Interop;
 
 using Humanizer;
 
-namespace OBSharp.Interop.NativeBindGenerator;
+using OBSharp.Interop.NativeBindGenerator.Wrap;
+
+namespace OBSharp.Interop.NativeBindGenerator.C;
 
 /// <summary>
 /// 依据 C 头文件中的导出声明生成 C# 绑定，并按「类型定义 / Native 导入 / 托管封装」三个阶段分文件输出。
@@ -2755,17 +2757,17 @@ public class CBindingGenerator(CBindingGeneratorOptions options) : ClangCollecto
     /// 导入声明使用的类型文本；为 null 时沿用 <paramref name="Type"/>。
     /// 可空句柄参数用它区分「包装层 <c>Xxx?</c>」与「导入层 <c>SafeHandle?</c>」。
     /// </param>
-    private protected readonly record struct MappedType(string Type, string[] Attributes, string NativeSpelling, string? ImportType = null);
+    internal readonly record struct MappedType(string Type, string[] Attributes, string NativeSpelling, string? ImportType = null);
 
     /// <summary>
     /// 导入方法参数：托管名、映射结果、原生类型标注与原生类型本身。
     /// </summary>
-    private protected sealed record ParameterInfo(string Name, MappedType Mapped, string Comment, string[] Attributes, CXType NativeType);
+    internal sealed record ParameterInfo(string Name, MappedType Mapped, string Comment, string[] Attributes, CXType NativeType);
 
     /// <summary>
     /// 宿主类型形态，决定阶段 1 与阶段 3 使用的声明关键字。
     /// </summary>
-    private protected enum HostKind
+    internal enum HostKind
     {
         /// <summary>
         /// 有完整定义的记录类型，生成 <c>partial struct</c>。
@@ -2791,7 +2793,7 @@ public class CBindingGenerator(CBindingGeneratorOptions options) : ClangCollecto
     /// <summary>
     /// 宿主类型：承载阶段 2 导入方法与阶段 3 托管封装的托管类型。
     /// </summary>
-    private protected sealed class HostInfo(string name, uint key, HostKind kind, string nativeSpelling)
+    internal sealed class HostInfo(string name, uint key, HostKind kind, string nativeSpelling)
     {
         public string Name { get; } = name;
         public uint Key { get; } = key;
@@ -2810,12 +2812,12 @@ public class CBindingGenerator(CBindingGeneratorOptions options) : ClangCollecto
     /// <summary>
     /// 一个已分析的常量：原生名、托管成员名、托管类型与字面量。
     /// </summary>
-    private protected sealed record ConstantInfo(HostInfo Host, string NativeName, string MemberName, string ManagedType, string Literal);
+    internal sealed record ConstantInfo(HostInfo Host, string NativeName, string MemberName, string ManagedType, string Literal);
 
     /// <summary>
     /// 生成成员的角色：属性访问器或普通方法。
     /// </summary>
-    private protected enum FunctionRole
+    internal enum FunctionRole
     {
         Method,
         Getter,
@@ -2825,7 +2827,7 @@ public class CBindingGenerator(CBindingGeneratorOptions options) : ClangCollecto
     /// <summary>
     /// 一个已分析的导出函数；阶段 2 与阶段 3 复用同一份映射结果，避免两次映射不一致。
     /// </summary>
-    private protected sealed class FunctionInfo(
+    internal sealed class FunctionInfo(
         CXCursor cursor,
         string nativeName,
         string trimmedName,
@@ -2876,7 +2878,7 @@ public class CBindingGenerator(CBindingGeneratorOptions options) : ClangCollecto
     /// <summary>
     /// 属性草稿：getter 与 setter 逐条累积，配对完成后再统一生成属性文本。
     /// </summary>
-    private protected sealed class PropertyDraft(HostInfo host, string name, bool isInstance)
+    internal sealed class PropertyDraft(HostInfo host, string name, bool isInstance)
     {
         public HostInfo Host { get; } = host;
         public string Name { get; } = name;
@@ -2890,7 +2892,7 @@ public class CBindingGenerator(CBindingGeneratorOptions options) : ClangCollecto
     /// <summary>
     /// 类型生成状态；失败时记录原因，便于跳过依赖该类型的函数。
     /// </summary>
-    private protected sealed class TypeState(string name)
+    internal sealed class TypeState(string name)
     {
         public string Name { get; } = name;
 
@@ -2900,12 +2902,12 @@ public class CBindingGenerator(CBindingGeneratorOptions options) : ClangCollecto
     /// <summary>
     /// 由函数签名引入的不透明记录（包装类型）与其托管句柄类型的对应关系。
     /// </summary>
-    private protected sealed record WrapperType(string NativeName, string HandleName);
+    internal sealed record WrapperType(string NativeName, string HandleName);
 
     /// <summary>
     /// 类型出现的位置，决定字符串、句柄等类型能否使用托管封送。
     /// </summary>
-    private protected enum TypeUsage
+    internal enum TypeUsage
     {
         /// <summary>
         /// 函数参数，允许字符串与非托管句柄封送。

@@ -9,11 +9,11 @@ using ClangSharp.Interop;
 namespace OBSharp.Interop.NativeBindGenerator;
 
 /// <summary>
-/// 把 C++ 类型转成 extern "C" 导出层，使 <see cref="CBindingGenerator"/> 能按纯 C 声明生成绑定。
+/// 把 C++ 类型转成 extern "C" 导出层，使 <see cref="C.CBindingGenerator"/> 能按纯 C 声明生成绑定。
 /// </summary>
 /// <remarks>
 /// 完整流程为 ClangCollector → 本生成器 → ClangCollector（重新解析 shim 头文件）
-/// → <see cref="CBindingGenerator"/> → <see cref="CSharpWrapGenerator"/>。
+/// → <see cref="C.CBindingGenerator"/> → <see cref="Wrap.CSharpWrapGenerator"/>。
 /// C++ 类和结构体在 C# 侧一律以 <c>struct</c> 呈现：构造映射为 <c>type_new</c>，
 /// 析构映射为 <c>type_finalize</c>，成员函数映射为 <c>type_method</c>；重载按参数类型追加后缀区分。
 /// 派生类（如 <c>QTShimGenerator</c>）通过覆盖 <see cref="SkipMember"/>、<see cref="ScalarCType"/>、
@@ -113,7 +113,7 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
     }
 
     /// <summary>
-    /// 解析 shim 头文件，返回可供 <see cref="CBindingGenerator"/> 使用的翻译单元。
+    /// 解析 shim 头文件，返回可供 <see cref="C.CBindingGenerator"/> 使用的翻译单元。
     /// </summary>
     public CXTranslationUnit ParseShim()
     {
@@ -2798,7 +2798,7 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
     }
 
     /// <summary>
-    /// 导出符号到库名的映射清单，供 <see cref="CBindingGenerator"/> 使用。
+    /// 导出符号到库名的映射清单，供 <see cref="C.CBindingGenerator"/> 使用。
     /// </summary>
     protected virtual string BuildLibraryManifest(List<ShimLibrary> libraries)
     {
@@ -3461,6 +3461,8 @@ public partial class CppShimGenerator(CppShimGeneratorOptions options) : ClangCo
         public string ToCppExpression { get; } = toCppExpression;
     }
 }
+
+
 
 
 

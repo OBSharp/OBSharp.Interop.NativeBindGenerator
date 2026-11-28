@@ -5,6 +5,8 @@ using System.Runtime.InteropServices;
 
 using ClangSharp.Interop;
 
+using OBSharp.Interop.NativeBindGenerator.C;
+
 namespace OBSharp.Interop.NativeBindGenerator;
 
 public closed class ClangCollector
@@ -366,8 +368,8 @@ public closed class ClangCollector
     /// 类型声明连到自身底层类型，剥离 typedef、elaborated、attributed 与 paren 语法糖。
     /// </summary>
     /// <remarks>
-    /// 与 <see cref="CBindingGenerator"/> 内部的剥糖逻辑同义：那侧的实现挂在生成器实例上，
-    /// 这里供 <see cref="CBindingGenerator"/> 之前的预处理（例如收集句柄释放函数的形参类型）使用。
+    /// 与 <see cref="C.CBindingGenerator"/> 内部的剥糖逻辑同义：那侧的实现挂在生成器实例上，
+    /// 这里供 <see cref="C.CBindingGenerator"/> 之前的预处理（例如收集句柄释放函数的形参类型）使用。
     /// </remarks>
     protected static CXType UnwrapType(CXType type) => Peel(type);
 
@@ -393,3 +395,4 @@ file sealed class VisitorContext(List<CXCursor> results)
 
     public Exception? Exception { get; set; }
 }
+
