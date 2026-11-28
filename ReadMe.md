@@ -211,6 +211,13 @@ public QtShimConnection ConnectStateChanged(global::System.Action<int, int> call
 - 回调在原生栈上同步执行，托管异常既不会抛回原生代码，也不会被静默吞掉：转发函数捕获后交给 `AppDomain.UnhandledException`，由进程兜底处理。
 - 同一宿主上的每条连接各自生成独立的文件级上下文类型（`file sealed class _<句柄><方法>Context`），追加在该宿主首个生成文件的末尾。
 
+### 句柄类型
+
+所有不透明句柄都生成为 `SafeHandle` 派生类，有两种公开构造函数：
+
+- `Xxx(nint handle, bool ownsHandle)`——用原生指针构造。`ownsHandle: true` 接管所有权（释放即释放原生对象），`false` 只借用（释放不产生原生副作用）。
+- `Xxx()`——只构造无效句柄，供 `SafeHandleMarshaller<T>.ManagedToUnmanagedOut` 在封送返回值时先占位；它**不拥有任何原生对象**，创建请用静态工厂（无参 `create`）或带参数的构造函数。
+
 
 ## 生成器选项
 
@@ -225,6 +232,7 @@ public QtShimConnection ConnectStateChanged(global::System.Action<int, int> call
 | `--native-output` | `generated/native` | native 产物目录：shim 头文件、实现、PCH 与 CMake 清单都写在这里。 |
 | `--native-name` | `cpp_shim` | native 产物基名，同时作为 CMake 目标名；产出 `<基名>.h` / `<基名>.pch.h` / `<基名>.cmake`。 |
 | `--export-prefix` | `cpp_shim` | C 侧句柄与导出符号的前缀。 |
+| `--trim-prefix` | 无 | 生成**托管标识符**时要剥掉的原生前缀（例如 `obs`），可重复指定。剥掉的是类型、枚举项、函数与字段的托管名，原生符号名、`EntryPoint`、库名与注释里的原生拼写保持不变。匹配忽略大小写与下划线，`obs`、`obs_` 等价。 |
 | `--max-exports-per-library` | `65535` | 每个共享库的最大导出符号数，即 PE 导出表上限；超出后按库序号拆成多个库。 |
 | `--max-exports-per-source` | `4096` | 每个实现文件的最大导出数，用于把单个 `.cpp` 控制在不影响编译耗时的规模。 |
 | `--methods-per-file` | `128` | 每个托管方法文件最多包含的方法或属性数量。 |
@@ -266,9 +274,9 @@ public QtShimConnection ConnectStateChanged(global::System.Action<int, int> call
 
 #### 句柄类型的构造与工厂
 
-- 每个句柄类都有一个**公开无参构造函数**，它只构造**无效句柄**（`IsInvalid == true`），不会调用任何原生函数。这是因为 .NET 在把原生返回值封送成 `SafeHandle` 时会先调用公开无参构造函数、再注入原生指针；若该构造函数里创建原生对象，每次返回值封送都会先多创建一个对象再被覆盖，造成泄漏。
-- 无参 `create` 函数（如 `obs_data_create`）生成**静态工厂**：`public static Xxx Create() => new((nint)xxx_create(), true);`，由它接管新句柄的所有权。
-- 带参数的 `create` 函数生成托管**构造函数重载**，例如 `public Xxx(int a) : this((nint)xxx_create(a), true)`。
+- 每个句柄类都有两个公开构造函数：`Xxx(nint handle, bool ownsHandle)` 用原生指针构造（`ownsHandle: true` 接管所有权，`false` 只借用原生对象，释放时不产生原生副作用）；`Xxx()` 只构造**无效句柄**（`IsInvalid == true`），不拥有任何原生对象，也不会调用任何原生函数。之所以必须有后者，是因为 .NET 在把原生返回值封送成 `SafeHandle` 时会先调用公开无参构造函数、再注入原生指针；若该构造函数里创建原生对象，每次返回值封送都会先多创建一个对象再被覆盖，造成泄漏。
+- 无参 `create` 函数（如 `obs_data_create`）生成**静态工厂**：`public static Xxx Create() => xxx_create();`，由它接管新句柄的所有权。
+- 带参数的 `create` 函数生成托管**构造函数重载**，例如 `public Xxx(int a)`：它先取出导入层已构造好的句柄，再把原生指针接过来并置旧实例无效（所有权只归一处）。
 - 因此 `new Xxx()` 与 `Xxx.Create()` 语义不同：前者只得到一个无效句柄，后者才真正创建原生对象。
 - 句柄类型的业务成员若与 `SafeHandle` 的公开成员（`IsInvalid`、`Handle`、`Close`、`Dispose` 等）重名，托管侧成员名会**追加一个下划线**（例如 `IsInvalid` → `IsInvalid_`），并在 XML 文档注释里说明原因；C 侧导出符号名不变。
 

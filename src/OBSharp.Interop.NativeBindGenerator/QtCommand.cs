@@ -57,12 +57,18 @@ public class QtCommand : GenerationCommand
         CXTranslationUnit unit = new QTShimGenerator(qtOptions).ParseShim();
         try
         {
-            CBindingGeneratorOptions bindingOptions = BuildBindingOptions(
-                manifest.Exists ? manifest : null);
-
             // 连接句柄的 ReleaseHandle 需要断开原生连接；函数名由 Qt 流程给出，随原生产物一起确定
-            bindingOptions.DisconnectFunctionName = DisconnectFunctionName;
-            new CBindingGenerator(bindingOptions).Invoke(unit);
+            QtCBindingGeneratorOptions bindingOptions = FillBindingOptions(new QtCBindingGeneratorOptions
+            {
+                TypeDefineOutput = new DirectoryInfo(CsharpOutput),
+                NativeMethodOutput = new DirectoryInfo(CsharpOutput),
+                ManagedMethodOutput = new DirectoryInfo(CsharpOutput),
+                ConstantOutput = new DirectoryInfo(CsharpOutput),
+                LibraryManifest = manifest.Exists ? manifest : null,
+                DisconnectFunctionName = DisconnectFunctionName,
+            });
+
+            new QtCBindingGenerator(bindingOptions).Invoke(unit);
         }
         finally
         {

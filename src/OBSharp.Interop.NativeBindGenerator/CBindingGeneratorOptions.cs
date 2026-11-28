@@ -1,6 +1,13 @@
 namespace OBSharp.Interop.NativeBindGenerator;
 
-public sealed class CBindingGeneratorOptions
+/// <summary>
+/// C# 绑定生成选项。
+/// </summary>
+/// <remarks>
+/// 可被流程特化的选项类型继承（见 <c>QtCBindingGeneratorOptions</c>），
+/// 通用部分在此，流程专有的配置放在子类里。
+/// </remarks>
+public class CBindingGeneratorOptions
 {
     /// <summary>
     /// 字符串的 marshaller 名称
@@ -147,14 +154,15 @@ public sealed class CBindingGeneratorOptions
     public string DefaultNativeMethodsClassName { get; set; } = "NativeMethods";
 
     /// <summary>
-    /// 断开并释放连接句柄的原生函数名（Qt 信号连接的 <c>qt_shim_disconnect</c>）。
+    /// 生成托管标识符时要剥掉的原生前缀（例如 <c>obs_</c>）。
     /// </summary>
     /// <remarks>
-    /// 连接句柄的 <c>ReleaseHandle</c> 必须调用它断开原生连接，否则连接会一直挂着、上下文也无法回收。
-    /// 形参是同一连接句柄的不透明指针；库名与其它导出相同，由符号清单决定。
-    /// 为空时连接句柄的 <c>ReleaseHandle</c> 只释放上下文、不主动断开原生连接。
+    /// 只影响<b>托管标识符</b>：类型、结构体、枚举与其成员、函数（含导入方法名）以及依赖宿主归属的常量。
+    /// 原生符号名、<c>EntryPoint</c>、库名以及注释里的原生拼写一律保持原样，否则无法与头文件对照。
+    /// 匹配忽略大小写与下划线，因此 <c>obs</c> 与 <c>obs_</c> 等价；前缀按给定顺序逐个剥掉，
+    /// 剥完后为空则不剥（例如函数名本身就等于前缀）。
     /// </remarks>
-    public string? DisconnectFunctionName { get; set; } = "qt_shim_disconnect";
+    public List<string> TrimPrefixes { get; } = [];
 
     /// <summary>
     /// C# 关键字列表，用于避免生成的类型或成员名称与关键字冲突。

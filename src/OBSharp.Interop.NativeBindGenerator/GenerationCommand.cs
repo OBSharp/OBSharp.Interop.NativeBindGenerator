@@ -48,6 +48,9 @@ public abstract class GenerationCommand
     [CliOption(Description = "每个实现文件的最大导出数")]
     public int MaxExportsPerSource { get; set; } = 4096;
 
+    [CliOption(Description = "生成托管标识符时剥掉的原生前缀（例如 obs_）；可重复指定。只影响类型、函数与字段的托管名，原生符号与注释保持原样")]
+    public string[] TrimPrefix { get; set; } = [];
+
     [CliOption(Description = "是否写出转换头文件；同一项目分批生成时置为 false 以避免重复")]
     public bool WriteMarshaller { get; set; } = true;
 
@@ -148,20 +151,31 @@ public abstract class GenerationCommand
     /// 因为默认值本身就是完整的类型名而非可选的开关。
     /// </remarks>
     protected CBindingGeneratorOptions BuildBindingOptions(FileInfo? libraryManifest)
-    {
-        CBindingGeneratorOptions bindingOptions = new()
+        => FillBindingOptions(new CBindingGeneratorOptions
         {
             TypeDefineOutput = new DirectoryInfo(CsharpOutput),
             NativeMethodOutput = new DirectoryInfo(CsharpOutput),
             ManagedMethodOutput = new DirectoryInfo(CsharpOutput),
             ConstantOutput = new DirectoryInfo(CsharpOutput),
-            NameSpace = Namespace,
-            LibraryName = LibraryName,
-            MethodsPerFile = MethodsPerFile,
-            FourByteBoolean = FourByteBoolean,
             LibraryManifest = libraryManifest,
-            Quiet = Quiet,
-        };
+        });
+
+    /// <summary>
+    /// 为子命令提供的选项类型填充共享参数；子命令按需在工作副本上补自己的配置。
+    /// </summary>
+    /// <remarks>
+    /// 命令行给出的 marshaller 为空时保持默认值，因为默认值本身就是完整的类型名而非可选的开关。
+    /// </remarks>
+    protected T FillBindingOptions<T>(T bindingOptions) where T : CBindingGeneratorOptions
+    {
+        bindingOptions.NameSpace = Namespace;
+        bindingOptions.LibraryName = LibraryName;
+        bindingOptions.MethodsPerFile = MethodsPerFile;
+        bindingOptions.FourByteBoolean = FourByteBoolean;
+        bindingOptions.Quiet = Quiet;
+
+        // 前缀剥离只作用于托管标识符；未给出时保持空表，等价于不剥离
+        bindingOptions.TrimPrefixes.AddRange(TrimPrefix.Where(prefix => prefix.Length is not 0));
 
         if (StringMarshaller.Length is not 0)
             bindingOptions.StringMarshallerName = StringMarshaller;
