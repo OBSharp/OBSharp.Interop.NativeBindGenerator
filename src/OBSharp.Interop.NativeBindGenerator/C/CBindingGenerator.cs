@@ -704,6 +704,80 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     }
 
     /// <summary>
+    /// 为匿名枚举合成一个具名枚举类型，返回托管类型名；同一枚举多次调用得到同一个名字。
+    /// </summary>
+    /// <remarks>
+    /// C 里的 <c>enum { LOG_ERROR = 100, ... };</c> 没有类型名，枚举项因此没有可引用的托管类型。
+    /// 但枚举项之间的公共前缀本身就是这组常量的语义分组（<c>LOG_</c>、<c>OBS_NAL_</c>），
+    /// 去掉它之后剩下的部分就是成员名，于是可以合成一个 <c>Log</c> 枚举来承载它。
+    /// 生成后枚举项不再单独产出常量：值已经在枚举里，重复的 <c>const</c> 只会多出一套入口。
+    /// </remarks>
+    private string EnsureAnonymousEnumName(CXCursor declaration)
+    {
+        uint key = KeyOf(declaration);
+        if (_typeStates.TryGetValue(key, out TypeState? existing))
+        {
+            if (existing.Error is { } error)
+                throw new NotSupportedException(error);
+
+            return existing.Name;
+        }
+
+        string prefix = CommonEnumeratorPrefix(declaration);
+        TypeState state = new(prefix.Length is 0
+            // 枚举项之间没有公共词前缀时没有可用的语义名，退回按声明序号生成的匿名名
+            ? AllocateTypeName(NativeTypeName(declaration), "Type")
+            : AllocateManagedTypeName(EscapeIdentifier(PascalCaseName(TrimPrefix(prefix))), "Enum"));
+
+        // 原生拼写用「enum <前缀>」这种稳定形式：匿名枚举的真实拼写里带源码绝对路径，
+        // 既不跨机器稳定，也会让前后两趟按原生类型配对时对不上
+        _nativeSpellings[key] = prefix.Length is 0 ? NativeTypeName(declaration) : "enum " + prefix;
+        _typeStates[key] = state;
+        _hostKinds[key] = HostKind.Enum;
+        try
+        {
+            _typeSources[state.Name] = EmitAnonymousEnum(declaration, state.Name, prefix);
+        }
+        catch (NotSupportedException ex)
+        {
+            state.Error = ex.Message;
+            throw;
+        }
+
+        return state.Name;
+    }
+
+    /// <summary>
+    /// 枚举项的最长公共前缀，且回退到最后一个下划线（含），保证前缀停在词边界上。
+    /// </summary>
+    /// <remarks>
+    /// 直接取最长公共前缀会停在词中间：<c>OBS_NAL_SLICE</c> 与 <c>OBS_NAL_SLICE_DPA</c> 的公共前缀是
+    /// <c>OBS_NAL_SLICE</c>，成员名会剩下空串与 <c>DPA</c>；回退到最后一个下划线后前缀是 <c>OBS_NAL_</c>，
+    /// 成员名才是 <c>SLICE</c> 与 <c>SLICE_DPA</c>。
+    /// 一个下划线都没有可回退时返回空串，由调用方退回按声明生成的匿名名。
+    /// </remarks>
+    private static string CommonEnumeratorPrefix(CXCursor definition)
+    {
+        int count = definition.NumEnumerators;
+        if (count is 0)
+            return "";
+
+        string prefix = definition.GetEnumerator(0).Spelling.ToString();
+        for (int i = 1; i < count; i++)
+        {
+            string spelling = definition.GetEnumerator((uint)i).Spelling.ToString();
+            int length = 0;
+            while (length < prefix.Length && length < spelling.Length && prefix[length] == spelling[length])
+                length++;
+
+            prefix = prefix[..length];
+        }
+
+        int boundary = prefix.LastIndexOf('_');
+        return boundary < 0 ? "" : prefix[..(boundary + 1)];
+    }
+
+    /// <summary>
     /// 分配一个全局唯一的托管类型名；重名时追加 <paramref name="conflictSuffix"/> 直到不冲突。
     /// </summary>
     /// <remarks>
@@ -713,11 +787,37 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     {
         // 托管类型名去掉配置的前缀；原生拼写（注释与 <c>EntryPoint</c>）保持不变
         string name = EscapeIdentifier(TrimPrefix(nativeName).Pascalize());
+        return AllocateManagedTypeName(name, conflictSuffix);
+    }
+
+    /// <summary>
+    /// 用一个已算好的托管基名分配全局唯一的类型名；重名时追加 <paramref name="conflictSuffix"/> 直到不冲突。
+    /// </summary>
+    /// <remarks>
+    /// 匿名枚举的类型名不是从原生拼写推出来的（匿名类型没有拼写），必须由调用方先算好再交给这里，
+    /// 因此把「命名」与「查重」拆成两步。
+    /// </remarks>
+    private protected string AllocateManagedTypeName(string baseName, string conflictSuffix)
+    {
+        string name = baseName;
         while (!_usedTypeNames.Add(name))
             name += conflictSuffix;
 
         return name;
     }
+
+    /// <summary>
+    /// 把全大写或蛇形拼写转成帕斯卡命名（<c>LOG_ERROR</c> → <c>LogError</c>，<c>LOG_</c> → <c>Log</c>）。
+    /// </summary>
+    /// <remarks>
+    /// 不能直接用 <c>Pascalize</c>：它只按下划线切词，而全大写单词在「先小写首字母再还原」的往返中恒等，
+    /// <c>LOG_ERROR</c> 会得到 <c>LOGERROR</c>（下划线被吃掉、单词没有被拆开）。
+    /// 先 <c>Kebaberize</c> 把每个词压成小写并用连字符分隔，再切掉尾部的连字符——枚举项的公共前缀总是回退到
+    /// 最后一个下划线，所以输入常以 <c>_</c> 结尾，转换后会留下一个尾部连字符——
+    /// 最后 <c>Pascalize</c> 才能得到逐词首字母大写的名字。
+    /// </remarks>
+    private static string PascalCaseName(string name)
+        => name.Kebaberize().Trim('-').Pascalize();
 
     private protected string? EscapeIdentifierOrNull(string? name)
         => name is { Length: > 0 } ? EscapeIdentifier(name) : null;
@@ -1096,6 +1196,48 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         writer.Write("/// 原生类型：<c>");
         writer.Write(XmlEscape(definition.Type.Spelling.ToString()));
         writer.WriteLine("</c>。");
+        writer.WriteLine("/// </summary>");
+        writer.Write("public enum ");
+        writer.Write(name);
+        writer.Write(" : ");
+        writer.WriteLine(underlyingName);
+        writer.WriteLine("{");
+        foreach (string line in members.ToString().ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            writer.WriteLine(line);
+
+        writer.Write("}");
+        return writer.ToString();
+    }
+
+    /// <summary>
+    /// 生成匿名枚举合成的具名枚举定义：成员名去掉公共前缀后转帕斯卡命名，注释保留原生拼写。
+    /// </summary>
+    private string EmitAnonymousEnum(CXCursor definition, string name, string prefix)
+    {
+        CXType underlying = definition.EnumDecl_IntegerType;
+        bool unsigned = underlying.IsUnsigned;
+        string underlyingName = EnumUnderlyingType(underlying);
+
+        using StringWriter members = CreateWriter();
+        for (int i = 0; i < definition.NumEnumerators; i++)
+        {
+            CXCursor constant = definition.GetEnumerator((uint)i);
+            string nativeName = constant.Spelling.ToString();
+            // 成员名在托管理解上是「这组常量里本枚举自己那一部分」：
+            // 去掉公共前缀，剩下的 SHOUTING_SNAKE_CASE 才是成员含义（LOG_ERROR → Error）
+            string memberSuffix = nativeName.Length > prefix.Length ? nativeName[prefix.Length..] : nativeName;
+            string value = unsigned
+                ? constant.EnumConstantDeclUnsignedValue.ToString(CultureInfo.InvariantCulture)
+                : constant.EnumConstantDeclValue.ToString(CultureInfo.InvariantCulture);
+            members.WriteLine("    /// <summary>");
+            members.WriteLine($"    /// 原生枚举项：<c>{XmlEscape(nativeName)}</c>。");
+            members.WriteLine("    /// </summary>");
+            members.WriteLine($"    {EscapeIdentifier(PascalCaseName(TrimPrefix(memberSuffix)))} = {value},");
+        }
+
+        using StringWriter writer = CreateWriter();
+        writer.WriteLine("/// <summary>");
+        writer.WriteLine($"/// 原生类型：<c>{XmlEscape("enum " + prefix)}</c>（匿名枚举，按枚举项公共前缀命名）。");
         writer.WriteLine("/// </summary>");
         writer.Write("public enum ");
         writer.Write(name);
@@ -1856,7 +1998,10 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
             try
             {
-                ConstantInfo info = AnalyzeConstant(cursor);
+                // 匿名枚举项不产出常量：AnalyzeConstant 会把整个枚举合成成一个具名枚举类型并返回 null
+                if (AnalyzeConstant(cursor) is not { } info)
+                    continue;
+
                 _constants.Add(info);
                 info.Host.Constants.Add(EmitConstant(info));
             }
@@ -1867,11 +2012,23 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         }
     }
 
-    private ConstantInfo AnalyzeConstant(CXCursor cursor)
+    private ConstantInfo? AnalyzeConstant(CXCursor cursor)
     {
         string name = cursor.Spelling.ToString();
         if (name.Length is 0)
             throw new NotSupportedException("常量声明没有名称");
+
+        if (cursor.kind is CXCursorKind.CXCursor_EnumConstantDecl)
+        {
+            CXCursor enumDecl = cursor.SemanticParent;
+            if (enumDecl.IsAnonymous && enumDecl.TypedefNameForAnonDecl.IsNull)
+            {
+                // 匿名枚举整组合成一个具名枚举类型，枚举项本身就是它的成员，
+                // 不再额外产出一份重复的 const 常量
+                EnsureAnonymousEnumName(enumDecl);
+                return null;
+            }
+        }
 
         HostInfo host = ResolveHost(name, out string remainder);
         string trimmed = TrimPrefix(name);
@@ -1891,8 +2048,8 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         CXCursor enumDecl = cursor.SemanticParent;
         if (enumDecl.IsAnonymous && enumDecl.TypedefNameForAnonDecl.IsNull)
         {
-            // 匿名且没有具名 typedef 时没有稳定的枚举类型可供引用
-            throw new NotSupportedException("匿名枚举项没有对应的托管枚举类型");
+            // AnalyzeConstant 已把这些枚举项分流给匿名枚举的合成类型，这里只是兜底
+            throw new NotSupportedException("匿名枚举项应通过匿名枚举的合成类型处理");
         }
 
         CXType underlying = enumDecl.EnumDecl_IntegerType;

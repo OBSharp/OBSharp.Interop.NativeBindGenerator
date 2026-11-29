@@ -356,7 +356,35 @@ animation.StateChanged -= handler;   // 退订，断开同一次订阅建立的�
 - `bool` 参数和返回值默认使用 1 字节封送；`--four-byte-boolean` 可切换为 4 字节封送。
 - 函数指针生成为 `delegate* unmanaged`；数组以指针形式表示。
 - 完整定义的结构体、联合体和枚举会生成对应 C# 类型；结构体中的定长数组使用 `InlineArray`。
+- 匿名枚举没有类型名，会按枚举项的公共前缀**合成一个具名枚举**，见下。
 - 对象及不透明结构体指针可生成为 `SafeHandle`。符合常见释放函数形式的声明（例如接收单个不透明指针、返回 `void` 且函数名包含 `destroy`、`free`、`release`、`close` 或 `delete`）可用于关联句柄释放操作。句柄参数默认生成 `Xxx`；指定 `--nullable-handle-marshaller` 后，包装 API 生成 `Xxx?`，允许把托管 `null` 传给原生 NULL，导入声明一侧仍是 `SafeHandle?`。
+
+#### 匿名枚举的合成类型
+
+`enum { LOG_ERROR = 100, LOG_WARNING = 200, ... };` 这类声明没有枚举名，枚举项也就没有可引用的托管类型。生成器按**每个枚举声明**的枚举项最长公共前缀把它合成成一个具名枚举：
+
+- 类型名取自公共前缀，回退到最后一个下划线保证前缀停在词边界上（`OBS_NAL_SLICE` 与 `OBS_NAL_SLICE_DPA` 的公共前缀是 `OBS_NAL_SLICE`，回退成 `OBS_NAL_`，否则成员名会出现空串）；再去掉 `--trim-prefix` 指定的前缀，转帕斯卡命名。重名时追加 `Enum` 后缀。
+- 成员名是去掉公共前缀后剩下的部分转帕斯卡命名，原生拼写保留在每个成员的 XML 注释里。
+
+```c
+enum { LOG_ERROR = 100, LOG_WARNING = 200, LOG_INFO = 300, LOG_DEBUG = 400 };
+```
+
+```csharp
+public enum Log : int
+{
+    /// <summary>
+    /// 原生枚举项：<c>LOG_ERROR</c>。
+    /// </summary>
+    Error = 100,
+    // ...
+}
+```
+
+- 枚举项**不再额外生成 `const` 常量**：值已经落在枚举成员上，重复一份没有意义。
+- 类型注释里写的是合成的原生拼写 `enum LOG_`（匿名枚举的真实拼写带源码绝对路径，既不跨机器稳定，也会让多趟产物按原生类型配对时对不上）。
+- 枚举项之间没有公共下划线前缀时（`enum { FOO, FOOBAR };` 这类），退回按声明序号生成的匿名名，成员名保持原生拼写。
+- 常量只从 `--header` 列出的头文件收集（避免把标准库与系统头的常量当成导出候选）。枚举项在哪个文件里，就把哪个文件列进 `--header`：OBS 的 `LOG_*` 在 `libobs/util/base.h`，不列出它就拿不到。
 
 #### 句柄类型的构造与工厂
 
