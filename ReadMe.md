@@ -74,13 +74,16 @@ NativeBindGenerator c \
   --header native_api.h \
   --namespace MyApp.Interop \
   --library-name mynative \
-  --csharp-output generated/csharp \
+  --type-define-output generated/types \
+  --native-method-output generated/imports \
+  --managed-method-output generated/wrap \
+  --constant-output generated/constants \
   -- \
   -I/path/to/native/include \
   -std=c17
 ```
 
-生成器会在 `generated/csharp` 下按声明拆分为多个文件（均是统一命名空间下的 partial 声明）：
+生成器会在四个输出目录下按阶段拆分文件（均是统一命名空间下的 partial 声明）：
 
 - `<类型名>.g.d.cs`：阶段 1 的类型定义，每个结构体、联合体、枚举、`SafeHandle` 与定长数组 `InlineArray` 各一个文件。
 - `<类型名>.g.n.<序号>.cs`：阶段 2 的 `LibraryImport` 原生导入声明。能按名称前缀与首参类型归类到某个类型的函数，其导入声明写入该类型的分片文件；无法归类的函数写入 `NativeMethods.g.n.<序号>.cs`。
@@ -100,7 +103,10 @@ NativeBindGenerator cpp \
   --library-name mynative \
   --native-output generated/native \
   --native-name widget_shim \
-  --csharp-output generated/csharp \
+  --type-define-output generated/types \
+  --native-method-output generated/imports \
+  --managed-method-output generated/wrap \
+  --constant-output generated/constants \
   -- \
   -I/path/to/native/include \
   -std=c++20
@@ -196,20 +202,34 @@ NativeBindGenerator qt \
   -std=c++20
 ```
 
-该模式会对 Qt 类型做专门处理，包括将信号转换为 `connect` 导出、通过 `deleteLater` 释放 `QObject`，以及在适用时转换 `QString` 与 UTF-8 字符串（可用 `--no-use-delete-later` 关闭 `deleteLater`）。请确保 Clang 参数与项目使用的 Qt 版本及构建配置一致。
+该模式会对 Qt 类型做专门处理，包括将信号转换为托管事件（见下节）、通过 `deleteLater` 释放 `QObject`，以及在适用时转换 `QString` 与 UTF-8 字符串（可用 `--use-delete-later false` 关闭 `deleteLater`）。请确保 Clang 参数与项目使用的 Qt 版本及构建配置一致。
 
 #### 信号连接的托管形态
 
-每个信号生成一个托管方法，接收 `Action`（无参信号用 `global::System.Action`），返回连接句柄：
+每个信号生成一个标准 .NET **事件**，用 `EventHandler<TEventArgs>`，名称就是信号名：
 
 ```csharp
-public QtShimConnection ConnectStateChanged(global::System.Action<int, int> callback);
+public event EventHandler<StateChangedEventArgs> StateChanged;
 ```
 
+订阅与退订由 `add` / `remove` 访问器分别建立和断开一条原生连接：
+
+- **每次 `+=` 建立一条独立的原生连接**，连接句柄按委托记进宿主内部的 `ConcurrentDictionary<Delegate, ImmutableArray<QtShimConnection>>`；`-=` 按同一个委托查回它建立的连接并释放，释放即断开原生连接、并回收回调上下文。行为与 C# 原生事件一致：同一处理器订阅几次就有几条连接，退订各移除一条，退订从未订阅过的委托不会新增条目。
+- **事件参数是独立的公开类型**，单独写成 `<信号名>EventArgs.g.d.cs`，用主构造函数承接全部只读属性，实例创建后不可变。无参信号直接用 `System.EventArgs`，不生成空类型。
+- **事件 `sender` 就是宿主实例本身**；信号的形参映射为事件参数对象的 `Arg1`、`Arg2`… 只读属性，原生类型写在各自的 XML 注释里。
 - 连接句柄是 `SafeHandle` 派生类，`ReleaseHandle` 先调用断开函数（默认 `qt_shim_disconnect`，可用 `--disconnect-function-name` 指定），再解除回调上下文的固定；显式 `Dispose` 立即断开，忘记时由终结器兜底。
-- 回调上下文随连接句柄存活到连接释放为止：`qt_shim_disconnect` 的导入声明写在句柄类的 `partial` 分片里，形参按 `nint` 声明，与 `ReleaseHandle` 手里的 `handle` 值一致。
-- 回调在原生栈上同步执行，托管异常既不会抛回原生代码，也不会被静默吞掉：转发函数捕获后交给 `AppDomain.UnhandledException`，由进程兜底处理。
-- 同一宿主上的每条连接各自生成独立的文件级上下文类型（`file sealed class _<句柄><方法>Context`），追加在该宿主首个生成文件的末尾。
+- 回调在原生栈上同步执行，处理器抛出的异常既不会抛回原生代码，也不会被静默吞掉：转发函数捕获后交给 `AppDomain.UnhandledException`，由进程兜底处理。
+
+用法示例：
+
+```csharp
+// animation 是某个 QAbstractAnimation 派生对象的句柄（构造方式由该类型自身的工厂/构造函数提供）
+EventHandler<StateChangedEventArgs> handler = (sender, e) =>
+    Console.WriteLine($"{sender} 的状态从 {e.Arg1} 变成 {e.Arg2}");
+
+animation.StateChanged += handler;   // 订阅，建立一条原生连接
+animation.StateChanged -= handler;   // 退订，断开同一次订阅建立的连接
+```
 
 ### 句柄类型
 
@@ -221,34 +241,59 @@ public QtShimConnection ConnectStateChanged(global::System.Action<int, int> call
 
 ## 生成器选项
 
+选项按子命令需要分层声明：通用绑定参数三个子命令都有，native shim 参数只有 `cpp`/`qt` 有，Qt 特化的三项只有 `qt` 有。因此 `c` 的命令行里不会出现任何 shim 参数。
+
+### 通用选项（`c`、`cpp`、`qt`）
+
 | 选项 | 默认值 | 说明 |
 | --- | --- | --- |
-| `--header` | 无 | 要解析的头文件；可重复指定，至少需要一个。 |
+| `--header` | 无 | 要解析的头文件；可重复指定，一次也可给多个，至少需要一个。 |
 | `--header-directory` | 无 | 递归搜索头文件的目录；其中的 `.h`/`.hpp` 会自动追加到 `--header`。 |
-| `--header-exclude` | 无 | 递归搜索时按相对路径片段排除的目录或文件；可重复指定，例如 `util/windows`。 |
+| `--header-exclude` | 无 | 递归搜索时按**相对路径片段**排除的目录或文件；可重复指定，例如 `util/windows`。 |
 | `--namespace`、`-n` | `OBSharp.Interop.Generated` | 生成的 C# 命名空间。 |
 | `--library-name`、`-l` | `native` | `LibraryImport` 使用的原生库名。 |
-| `--csharp-output` | `generated/csharp` | C# 文件输出目录。 |
-| `--native-output` | `generated/native` | native 产物目录：shim 头文件、实现、PCH 与 CMake 清单都写在这里。 |
-| `--native-name` | `cpp_shim` | native 产物基名，同时作为 CMake 目标名；产出 `<基名>.h` / `<基名>.pch.h` / `<基名>.cmake`。 |
-| `--export-prefix` | `cpp_shim` | C 侧句柄与导出符号的前缀。 |
-| `--trim-prefix` | 无 | 生成**托管标识符**时要剥掉的原生前缀（例如 `obs`），可重复指定。剥掉的是类型、枚举项、函数与字段的托管名，原生符号名、`EntryPoint`、库名与注释里的原生拼写保持不变。匹配忽略大小写与下划线，`obs`、`obs_` 等价。 |
-| `--max-exports-per-library` | `65535` | 每个共享库的最大导出符号数，即 PE 导出表上限；超出后按库序号拆成多个库。 |
-| `--max-exports-per-source` | `4096` | 每个实现文件的最大导出数，用于把单个 `.cpp` 控制在不影响编译耗时的规模。 |
+| `--library-manifest` | 无 | 导出符号到共享库名的映射清单；给出后每个函数按清单指向真正包含它的库。 |
+| `--type-define-output` | `Generated/type_define` | 阶段 1 类型定义的输出目录。 |
+| `--native-method-output` | `Generated/native_method` | 阶段 2 原生导入声明的输出目录。 |
+| `--managed-method-output` | `Generated/managed_method` | 阶段 3 托管封装的输出目录。 |
+| `--constant-output` | `Generated/constant` | 阶段 4 常量的输出目录。 |
+| `--native-method-accessibility` | `private` | 阶段 2 导入方法的访问修饰符；默认为 `private`，使同类型内的封装可直接调用。 |
+| `--default-native-methods-class-name` | `NativeMethods` | 匹配不到宿主类型的函数与封装归入的类名。 |
+| `--trim-prefix` | 无 | 生成**托管标识符**时要剥掉的原生前缀（例如 `obs`），可重复指定。只影响类型、枚举项、函数与字段的托管名；原生符号名、`EntryPoint`、库名与注释里的原生拼写保持不变。匹配忽略大小写与下划线，`obs`、`obs_` 等价。 |
+| `--keywords` | C# 关键字列表 | 生成标识符时用于避让的关键字集合，可覆盖。 |
 | `--methods-per-file` | `128` | 每个托管方法文件最多包含的方法或属性数量。 |
-| `--write-marshaller` | 开启 | 是否写出转换头文件；同一项目分批生成时置为关闭以避免重复。 |
 | `--four-byte-boolean` | 关闭 | 将 `bool` 按 4 字节 `UnmanagedType.Bool` 封送；默认按 1 字节 `UnmanagedType.I1`。 |
-| `--string-marshaller` | 默认 UTF-8 封送 | 为 `const char*` 参数指定自定义 marshaller 类型名。 |
-| `--return-string-marshaller` | 默认 UTF-8 封送 | 为 `const char*` 返回值指定自定义 marshaller 类型名。 |
-| `--nullable-handle-marshaller` | 默认关闭 | 为句柄参数指定可空 marshaller 类型名；指定后包装 API 的句柄参数生成 `Xxx?`，托管 `null` 映射为原生 NULL。 |
-| `--relative-includes` | 关闭 | 把 `<native-name>.pch.h` 里的 `#include` 改写为相对 `--native-output` 的路径，便于 ccache/sccache 跨机器复用。默认关闭时写绝对路径。 |
+| `--string-marshaller` | UTF-8 封送 | 为 `const char*` 参数指定自定义 marshaller 类型名。 |
+| `--return-string-marshaller` | UTF-8 封送 | 为 `const char*` 返回值指定自定义 marshaller 类型名；借用返回的字符串应换成只复制、不释放的 marshaller。 |
+| `--nullable-handle-marshaller` | `SafeHandleMarshaller<T>` | 句柄参数使用的 marshaller 类型名。 |
+| `--native-type-name-attribute` | 无 | 记录原生类型名的自定义特性；为空时用注释记录原生拼写。 |
+| `--map-type` | 内置映射表 | 原生类型到托管类型的映射，可覆盖内置表。 |
 | `--quiet` | 关闭 | 不输出中文进度信息（跳过提示与生成统计），只保留错误信息。CMake 3.20 的 `execute_process` 只能按 ANSI 捕获输出，中文进度在其日志中会乱码，此时可开启本开关。 |
 
-`qt` 子命令另有三个选项：`--connection-type-name`（默认 `qt_shim_connection`）、`--disconnect-function-name`（默认 `qt_shim_disconnect`）、`--use-delete-later`（默认开启，可用 `--no-use-delete-later` 关闭）。
+### native shim 选项（仅 `cpp` 与 `qt`）
+
+| 选项 | 默认值 | 说明 |
+| --- | --- | --- |
+| `--native-output` | `Generated/native` | native 产物目录：shim 头文件、实现、PCH 与 CMake 清单都写在这里。 |
+| `--native-name` | `cpp_shim` | native 产物基名，同时作为 CMake 目标名；产出 `<基名>.h` / `<基名>.pch.h` / `<基名>.cmake`。 |
+| `--export-prefix` | `cpp_shim` | C 侧句柄与导出符号的前缀。 |
+| `--max-exports-per-library` | `65535` | 每个共享库的最大导出符号数，即 PE 导出表上限；超出后按库序号拆成多个库。 |
+| `--max-exports-per-source` | `4096` | 每个实现文件的最大导出数，用于把单个 `.cpp` 控制在不影响编译耗时的规模。 |
+| `--write-marshaller` | 开启 | 是否写出转换头文件；同一项目分批生成时置为关闭以避免重复。 |
+| `--relative-includes` | 关闭 | 把 `<native-name>.pch.h` 里的 `#include` 改写为相对 `--native-output` 的路径，便于 ccache/sccache 跨机器复用。默认关闭时写绝对路径。 |
+| `--library-manifest-file-name` | `cpp_shim_libraries.txt` | 导出符号到所属库名的映射清单文件名，写在 `--native-output` 目录下。 |
+
+### Qt 独有选项（仅 `qt`）
+
+| 选项 | 默认值 | 说明 |
+| --- | --- | --- |
+| `--connection-type-name` | `qt_shim_connection` | 信号连接句柄的 C 侧类型名。 |
+| `--disconnect-function-name` | `qt_shim_disconnect` | 断开信号连接并释放连接句柄的函数名。 |
+| `--use-delete-later` | 开启 | `QObject` 派生类型是否用 `deleteLater` 释放；关闭后回退为 `delete`。 |
 
 自定义 marshaller 参数只需填写类型名，例如 `MyStringMarshaller`；生成代码会使用 `MarshalUsing(typeof(MyStringMarshaller))`。自定义类型必须能被生成后的 C# 代码访问，并符合 .NET interop marshalling 的要求。
 
-`--nullable-handle-marshaller` 遵循同样的填写方式。指定后：包装 API 的句柄参数是 `Xxx?`，导入声明是 `[MarshalUsing(typeof(该类型))] SafeHandle?`，同一个 marshaller 覆盖所有生成的句柄类型；marshaller 需按 `[CustomMarshaller(typeof(SafeHandle), MarshalMode.ManagedToUnmanagedIn, typeof(...))]` 声明。句柄**返回值**不受该开关影响，始终映射为普通 `Xxx`，由 .NET 内置的 `SafeHandleMarshaller<T>.ManagedToUnmanagedOut` 处理。
+`--nullable-handle-marshaller` 指定后：包装 API 的句柄参数是 `Xxx?`，导入声明是 `[MarshalUsing(typeof(该类型))] SafeHandle?`，同一个 marshaller 覆盖所有生成的句柄类型；marshaller 需按 `[CustomMarshaller(typeof(SafeHandle), MarshalMode.ManagedToUnmanagedIn, typeof(...))]` 声明。句柄**返回值**不受该开关影响，始终映射为普通 `Xxx`，由 .NET 内置的 `SafeHandleMarshaller<T>.ManagedToUnmanagedOut` 处理。
 
 ### 变参函数
 
