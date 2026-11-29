@@ -16,24 +16,24 @@ OBSharp.Interop.NativeBindGenerator 是一个基于 libclang 的命令行工具�
 
 本项目通过 GitHub Packages 发布 NuGet 工具包。首次安装前，先配置 OBSharp 的 GitHub Packages 源：
 
-```shell
-dotnet nuget add source "https://nuget.pkg.github.com/OBSharp/index.json" \
-  --name OBSharp \
-  --username <GitHub用户名> \
-  --password <具有read:packages权限的PersonalAccessToken> \
+```powershell
+dotnet nuget add source "https://nuget.pkg.github.com/OBSharp/index.json" `
+  --name OBSharp `
+  --username "<GitHub用户名>" `
+  --password "<具有read:packages权限的PersonalAccessToken>" `
   --store-password-in-clear-text
 ```
 
 GitHub Packages 使用 Personal Access Token (classic) 进行 NuGet 源认证。请妥善保管令牌，不要将其提交到仓库。配置源后安装全局工具：
 
-```shell
-dotnet tool install --global OBSharp.Interop.NativeBindGenerator \
+```powershell
+dotnet tool install --global OBSharp.Interop.NativeBindGenerator `
   --add-source "https://nuget.pkg.github.com/OBSharp/index.json"
 ```
 
 如需安装指定版本，可追加 `--version <版本号>`。如果只想试用当前源码或尚未发布的版本，也可以在仓库根目录运行：
 
-```shell
+```powershell
 dotnet run --project src/OBSharp.Interop.NativeBindGenerator -- --help
 ```
 
@@ -69,17 +69,17 @@ int widget_get_value(const Widget* widget);
 
 运行生成器：
 
-```shell
-NativeBindGenerator c \
-  --header native_api.h \
-  --namespace MyApp.Interop \
-  --library-name mynative \
-  --type-define-output generated/types \
-  --native-method-output generated/imports \
-  --managed-method-output generated/wrap \
-  --constant-output generated/constants \
-  -- \
-  -I/path/to/native/include \
+```powershell
+NativeBindGenerator c `
+  --header native_api.h `
+  --namespace MyApp.Interop `
+  --library-name mynative `
+  --type-define-output generated/types `
+  --native-method-output generated/imports `
+  --managed-method-output generated/wrap `
+  --constant-output generated/constants `
+  -- `
+  -I/path/to/native/include `
   -std=c17
 ```
 
@@ -96,19 +96,19 @@ NativeBindGenerator c \
 
 ### 为 C++ 类生成包装和 C# 绑定
 
-```shell
-NativeBindGenerator cpp \
-  --header widget.hpp \
-  --namespace MyApp.Interop \
-  --library-name mynative \
-  --native-output generated/native \
-  --native-name widget_shim \
-  --type-define-output generated/types \
-  --native-method-output generated/imports \
-  --managed-method-output generated/wrap \
-  --constant-output generated/constants \
-  -- \
-  -I/path/to/native/include \
+```powershell
+NativeBindGenerator cpp `
+  --header widget.hpp `
+  --namespace MyApp.Interop `
+  --library-name mynative `
+  --native-output generated/native `
+  --native-name widget_shim `
+  --type-define-output generated/types `
+  --native-method-output generated/imports `
+  --managed-method-output generated/wrap `
+  --constant-output generated/constants `
+  -- `
+  -I/path/to/native/include `
   -std=c++20
 ```
 
@@ -193,12 +193,12 @@ endforeach()
 
 对 Qt 项目使用 `qt` 子命令：
 
-```shell
-NativeBindGenerator qt \
-  --header my_object.hpp \
-  --library-name myqtbridge \
-  -- \
-  -I/path/to/qt/include \
+```powershell
+NativeBindGenerator qt `
+  --header my_object.hpp `
+  --library-name myqtbridge `
+  -- `
+  -I/path/to/qt/include `
   -std=c++20
 ```
 
