@@ -300,7 +300,7 @@ animation.StateChanged -= handler;   // 退订，断开同一次订阅建立的�
 | `--constant-output` | `Generated/constant` | 阶段 4 常量的输出目录。 |
 | `--native-method-accessibility` | `private` | 阶段 2 导入方法的访问修饰符；默认为 `private`，使同类型内的封装可直接调用。 |
 | `--default-native-methods-class-name` | `NativeMethods` | 匹配不到宿主类型的函数与封装归入的类名。 |
-| `--trim-prefix` | 无 | 生成**托管标识符**时要剥掉的原生前缀（例如 `obs`），可重复指定。只影响类型、枚举项、函数与字段的托管名；原生符号名、`EntryPoint`、库名与注释里的原生拼写保持不变。匹配忽略大小写与下划线，`obs`、`obs_` 等价。 |
+| `--trim-prefix` | 无 | 生成**托管标识符**时要剥掉的原生前缀（例如 `obs`），可重复指定。只影响类型、枚举项、函数与字段的托管名；原生符号名、`EntryPoint`、库名与注释里的原生拼写保持不变。匹配忽略大小写与下划线，`obs`、`obs_` 等价。剥完为空（整个名字就是前缀）或剥完以数字开头（`obs123` → `123`）时**不剥这条前缀**，保留原名，避免产出 `_123` 这类看不出出处的标识符。 |
 | `--keywords` | C# 关键字列表 | 生成标识符时用于避让的关键字集合，可覆盖。 |
 | `--methods-per-file` | `128` | 每个托管方法文件最多包含的方法或属性数量。 |
 | `--four-byte-boolean` | 关闭 | 将 `bool` 按 4 字节 `UnmanagedType.Bool` 封送；默认按 1 字节 `UnmanagedType.I1`。 |

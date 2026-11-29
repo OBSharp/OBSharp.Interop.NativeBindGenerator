@@ -833,8 +833,10 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// </summary>
     /// <remarks>
     /// 只用于派生<b>托管标识符</b>：原生符号名、<c>EntryPoint</c>、库名与注释仍然使用原始拼写。
-    /// 逐个剥掉而不是只剥一个，是为了让 <c>obs_</c> 与 <c>obs_source_</c> 同时给出时一次生效；
-    /// 剥完为空说明整个名字就是前缀，此时保留原名，避免生成空标识符。
+    /// 逐个剥掉而不是只剥一个，是为了让 <c>obs_</c> 与 <c>obs_source_</c> 同时给出时一次生效。
+    /// 两种情况下这一条前缀不剥、保留原名：剥完为空（整个名字就是前缀），以及剥完以数字开头
+    /// （<c>obs123</c> → <c>123</c>）。后者说明前缀与名字之间没有词边界，剥掉只会剩下
+    /// <c>_123</c> 这种看不出出处的标识符。
     /// </remarks>
     private protected string TrimPrefix(string name)
     {
@@ -842,8 +844,14 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         foreach (string prefix in _trimPrefixes)
         {
             int length = MatchingPrefixLength(remainder, prefix);
-            if (length is not 0 && length < remainder.Length)
-                remainder = TrimLeadingUnderscores(remainder[length..]);
+            if (length is 0 || length >= remainder.Length)
+                continue;
+
+            string candidate = TrimLeadingUnderscores(remainder[length..]);
+            if (candidate.Length is 0 || char.IsDigit(candidate[0]))
+                continue;
+
+            remainder = candidate;
         }
 
         return remainder;
