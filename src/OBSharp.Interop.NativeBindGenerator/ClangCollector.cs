@@ -282,14 +282,16 @@ public closed class ClangCollector
             // 只收集真正带导出标记的声明：__declspec(dllexport) 与 __attribute__((visibility("default")))。
             // 没有导出标记的函数不会进入 DLL 导出表，若为它生成绑定，运行时必然抛 EntryPointNotFoundException。
             // 开启 ImportSystemHeaders 时，系统头里的导出属于别的库，同样不收集。
+            // 这里不按符号名前缀过滤：Qt 的 qt_shim_disconnect 这类导出并不带类前缀，
+            // 而 shim 头文件里唯一带导出标记的声明就是它自己写出来的那些。
             if (cursor.kind is CXCursorKind.CXCursor_DLLExport)
             {
-                if (IsExternCFunction(parent) && IsAcceptedName(parent) && context.Collector.IsOwnedDeclaration(parent))
+                if (IsExternCFunction(parent) && context.Collector.IsOwnedDeclaration(parent))
                     context.Results.Add(parent);
             }
             else if (cursor.kind is CXCursorKind.CXCursor_VisibilityAttr && parent.Visibility is CXVisibilityKind.CXVisibility_Default)
             {
-                if (IsExternCFunction(parent) && IsAcceptedName(parent) && context.Collector.IsOwnedDeclaration(parent))
+                if (IsExternCFunction(parent) && context.Collector.IsOwnedDeclaration(parent))
                     context.Results.Add(parent);
             }
 
@@ -338,16 +340,6 @@ public closed class ClangCollector
         CXXAccessSpecifier: CX_CXXAccessSpecifier.CX_CXXInvalidAccessSpecifier or CX_CXXAccessSpecifier.CX_CXXPublic,
     };
 
-    /// <summary>
-    /// 收集 C 导出函数时可接受的名字前缀；为空表示接受全部 <c>extern "C"</c> 声明。
-    /// </summary>
-    /// <remarks>
-    /// <see cref="Cpp.CppShimGenerator"/> 生成的 shim 头文件会把转换工具头文件一并包含进来，
-    /// 其内部的 <c>extern "C"</c> 函数（<c>CoTaskMemAlloc</c>、<c>ToC</c> 等）不是导出目标，
-    /// 因此解析 shim 时把该前缀设为 shim 的导出前缀，只接受前缀命名的符号。
-    /// </remarks>
-    internal static string? ExportNamePrefix { get; set; }
-
     private static bool IsAnyFunction(CXCursor cursor) => cursor is
     {
         kind: CXCursorKind.CXCursor_FunctionDecl
@@ -356,28 +348,6 @@ public closed class ClangCollector
             or CXCursorKind.CXCursor_Destructor
             or CXCursorKind.CXCursor_ConversionFunction,
     };
-
-    /// <summary>
-    /// 函数名是否符合当前限定的导出前缀，或是逐个登记的额外导出名。
-    /// </summary>
-    /// <remarks>
-    /// 部分导出（例如 Qt 的 <c>qt_shim_disconnect</c>）不使用类前缀，只能按完整名放行；
-    /// 它们与转换头里的内部函数不会重名，因此逐个登记即可，不会放宽成「什么都收」。
-    /// </remarks>
-    private static bool IsAcceptedName(CXCursor cursor)
-    {
-        string name = cursor.Spelling.ToString();
-        if (AdditionalExportNames.Contains(name))
-            return true;
-
-        return ExportNamePrefix is not { Length: > 0 } prefix
-            || name.StartsWith(prefix, StringComparison.Ordinal);
-    }
-
-    /// <summary>
-    /// 除导出前缀之外还要接受的完整导出名。
-    /// </summary>
-    internal static IReadOnlySet<string> AdditionalExportNames { get; set; } = new HashSet<string>(StringComparer.Ordinal);
 
     /// <summary>
     /// 类型声明连到自身底层类型，剥离 typedef、elaborated、attributed 与 paren 语法糖。
