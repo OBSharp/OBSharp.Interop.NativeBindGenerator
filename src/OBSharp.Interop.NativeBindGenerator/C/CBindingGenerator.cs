@@ -264,14 +264,22 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     }
 
 
+    /// <summary>
+    /// 读取清单，建「符号 → 库名」表。
+    /// </summary>
+    /// <remarks>
+    /// 逐行在 <see cref="ReadOnlySpan{T}"/> 上切片分析：去空白、判断注释、找分隔符都只产生视图，
+    /// 不分配字符串。只有最终要存进字典的符号与库名各建一个字符串，因为字典的键值必须长期存活。
+    /// </remarks>
     private void LoadLibraryManifest()
     {
         if (options.LibraryManifest is null || options.LibraryManifest.Exists is false)
             return;
 
-        foreach (string line in File.ReadAllLines(options.LibraryManifest.FullName))
+        foreach (string raw in File.ReadAllLines(options.LibraryManifest.FullName))
         {
-            string trimmed = line.Trim();
+            ReadOnlySpan<char> line = raw;
+            var trimmed = line.Trim();
             if (trimmed.Length is 0 || trimmed.StartsWith('#') || trimmed.StartsWith("//", StringComparison.Ordinal))
                 continue;
 
@@ -282,12 +290,12 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             if (separator <= 0 || separator >= trimmed.Length - 1)
                 continue;
 
-            string library = trimmed[..separator].Trim();
-            string symbol = trimmed[(separator + 1)..].Trim();
+            var library = trimmed[..separator].Trim();
+            var symbol = trimmed[(separator + 1)..].Trim();
             if (library.Length is 0 || symbol.Length is 0)
                 continue;
 
-            _libraryBySymbol[symbol] = library;
+            _libraryBySymbol[symbol.ToString()] = library.ToString();
         }
     }
 
