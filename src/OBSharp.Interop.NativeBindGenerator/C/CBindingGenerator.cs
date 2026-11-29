@@ -703,7 +703,13 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         return state.Name;
     }
 
-    private string AllocateTypeName(string nativeName, string conflictSuffix)
+    /// <summary>
+    /// 分配一个全局唯一的托管类型名；重名时追加 <paramref name="conflictSuffix"/> 直到不冲突。
+    /// </summary>
+    /// <remarks>
+    /// 子类生成的公开类型（例如 Qt 事件参数）也走这里，保证与既有类型不重名。
+    /// </remarks>
+    private protected string AllocateTypeName(string nativeName, string conflictSuffix)
     {
         // 托管类型名去掉配置的前缀；原生拼写（注释与 <c>EntryPoint</c>）保持不变
         string name = EscapeIdentifier(TrimPrefix(nativeName).Pascalize());

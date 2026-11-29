@@ -254,7 +254,9 @@ public event EventHandler<StateChangedEventArgs> StateChanged;
 订阅与退订由 `add` / `remove` 访问器分别建立和断开一条原生连接：
 
 - **每次 `+=` 建立一条独立的原生连接**，连接句柄按委托记进宿主内部的 `ConcurrentDictionary<Delegate, ImmutableArray<QtShimConnection>>`；`-=` 按同一个委托查回它建立的连接并释放，释放即断开原生连接、并回收回调上下文。行为与 C# 原生事件一致：同一处理器订阅几次就有几条连接，退订各移除一条，退订从未订阅过的委托不会新增条目。
-- **事件参数是独立的公开类型**，单独写成 `<信号名>EventArgs.g.d.cs`，用主构造函数承接全部只读属性，实例创建后不可变。无参信号直接用 `System.EventArgs`，不生成空类型。
+- **事件参数是独立的公开类型**，单独写成 `<宿主类名><信号名>EventArgs.g.d.cs`，用主构造函数承接全部只读属性，实例创建后不可变。无参信号直接用 `System.EventArgs`，不生成空类型。
+  - 类型名带**宿主类前缀**：不同 Qt 类常有同名信号（`Clicked`、`TextChanged`、`StateChanged`…），而事件参数是命名空间下的公开类型，不带前缀就会互相撞名，只能靠 `_2` 后缀消歧。带上类名后每个类型的名字都自带出处，也不再依赖处理顺序。
+  - 同一个类里的**重载信号**（如 `QCompleter::activated` 与 `activated(QString)`）仍会保留原生导出里的 `_2` 区分，因为它们在 C 导出层就是两个不同的符号；此时事件名同样是 `Activated` 与 `Activated_2`。
 - **事件 `sender` 就是宿主实例本身**；信号的形参映射为事件参数对象的 `Arg1`、`Arg2`… 只读属性，原生类型写在各自的 XML 注释里。
 - 连接句柄是 `SafeHandle` 派生类，`ReleaseHandle` 先调用断开函数（默认 `qt_shim_disconnect`，可用 `--disconnect-function-name` 指定），再解除回调上下文的固定；显式 `Dispose` 立即断开，忘记时由终结器兜底。
 - 回调在原生栈上同步执行，处理器抛出的异常既不会抛回原生代码，也不会被静默吞掉：转发函数捕获后交给 `AppDomain.UnhandledException`，由进程兜底处理。
@@ -263,7 +265,7 @@ public event EventHandler<StateChangedEventArgs> StateChanged;
 
 ```csharp
 // animation 是某个 QAbstractAnimation 派生对象的句柄（构造方式由该类型自身的工厂/构造函数提供）
-EventHandler<StateChangedEventArgs> handler = (sender, e) =>
+EventHandler<CppShimQAbstractAnimationStateChangedEventArgs> handler = (sender, e) =>
     Console.WriteLine($"{sender} 的状态从 {e.Arg1} 变成 {e.Arg2}");
 
 animation.StateChanged += handler;   // 订阅，建立一条原生连接

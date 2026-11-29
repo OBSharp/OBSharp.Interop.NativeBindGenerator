@@ -192,10 +192,6 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
             HandleName = handleName,
             HandleKey = handleKey,
             HandleNativeName = NativeSpellingOf(handleKey),
-            // 无参信号不需要承载数据，直接复用 System.EventArgs，不为它生成类型
-            EventArgsTypeName = callbackParameters.Count is 0
-                ? "global::System.EventArgs"
-                : signalName + "EventArgs",
         };
     }
 
@@ -213,12 +209,29 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
         string memberName = AllocateExtensionMemberName(info.Host, eventName);
         _connectionsNeedingDisconnect.Add(connection.HandleName);
 
+        // 事件参数类型名带宿主类前缀，用它作为全局类型名。
+        // 不同类的同名信号（Clicked、TextChanged…）因此各得其所，不再靠 _2 后缀消歧
+        string eventArgsType = AllocateEventArgsTypeName(info.Host, connection);
+
         // 事件参数是公开类型、单独成文件；事件本身还要依赖「委托 → 连接」表，每个宿主只声明一次
-        EmitEventArgsType(connection);
+        EmitEventArgsType(connection, eventArgsType);
         EmitConnectionState(info.Host, connection.HandleName);
 
-        return EmitConnection(connection, info.Host, memberName, info.ImportName);
+        return EmitConnection(connection, info.Host, memberName, eventArgsType, info.ImportName);
     }
+
+    /// <summary>
+    /// 事件参数类型名：宿主类名 + 信号名 + <c>EventArgs</c>。
+    /// </summary>
+    /// <remarks>
+    /// 事件参数是命名空间下的公开类型，不同类的同名信号（<c>Clicked</c>、<c>TextChanged</c>…）
+    /// 会撞在一起；带上宿主类名后名字各自唯一，也不必再留 <c>_2</c> 这类消歧后缀。
+    /// 无参信号不需要承载数据，直接复用 <see cref="System.EventArgs"/>，不生成类型。
+    /// </remarks>
+    private string AllocateEventArgsTypeName(HostInfo host, ConnectionExport connection)
+        => connection.Parameters.Count is 0
+            ? "global::System.EventArgs"
+            : AllocateTypeName(host.Name + "_" + connection.MemberName + "_EventArgs", "EventArgs");
 
     /// <inheritdoc />
     private protected override void WriteExtensionImports(string header)
@@ -291,16 +304,15 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
     /// </list>
     /// 事件的 <c>sender</c> 是宿主自身；回调形参映射到事件参数对象的只读属性。
     /// </remarks>
-    private string EmitConnection(ConnectionExport connection, HostInfo hostInfo, string memberName, string importName)
+    private string EmitConnection(ConnectionExport connection, HostInfo hostInfo, string memberName, string eventArgsType, string importName)
     {
         List<CallbackParameter> parameters = connection.Parameters;
         using StringWriter writer = CreateWriter();
 
         string contextType = "_" + connection.HandleName + EscapeIdentifier(memberName) + "Context";
         string forwardName = contextType.TrimStart('_') + "Forward";
-        string eventArgsType = connection.EventArgsTypeName;
-        string handlerType = "global::System.EventHandler<" + eventArgsType + ">";
         string handleType = connection.HandleName;
+        string handlerType = "global::System.EventHandler<" + eventArgsType + ">";
         // 事件源就是宿主自身：原生把连接时传入的 self 视作信号发出者
         string senderType = hostInfo.Name;
 
@@ -472,7 +484,7 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
     /// 类型本身不可变，原生每触发一次就新建一个实例。
     /// 信号没有形参时不需要承载数据，直接复用 <c>System.EventArgs</c>，不另生成类型。
     /// </remarks>
-    private void EmitEventArgsType(ConnectionExport connection)
+    private void EmitEventArgsType(ConnectionExport connection, string eventArgsType)
     {
         List<CallbackParameter> parameters = connection.Parameters;
         if (parameters.Count is 0)
@@ -495,7 +507,7 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
         writer.WriteLine("/// 属性由主构造函数初始化，实例创建后不可变：同一份参数不会被后续触发改写。");
         writer.WriteLine("/// </remarks>");
         writer.Write("public sealed class ");
-        writer.Write(connection.EventArgsTypeName);
+        writer.Write(eventArgsType);
         writer.WriteLine("(" + propertyList + ") : global::System.EventArgs");
         writer.WriteLine("{");
         for (int i = 0; i < parameters.Count; i++)
@@ -519,7 +531,7 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
         }
 
         writer.Write("}");
-        AddPublicType(connection.EventArgsTypeName, writer.ToString());
+        AddPublicType(eventArgsType, writer.ToString());
     }
 
     /// <summary>
@@ -674,13 +686,5 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
         /// 连接句柄的原生类型名（<c>qt_shim_connection</c>），生成代码只以注释形式提及。
         /// </summary>
         public required string HandleNativeName { get; init; }
-
-        /// <summary>
-        /// 该信号的事件参数类型名（公开类型，单独写成 <c>&lt;类型名&gt;.g.d.cs</c>）。
-        /// </summary>
-        /// <remarks>
-        /// 由信号名派生，例如 <c>StateChangedEventArgs</c>；信号没有形参时用不到该名字。
-        /// </remarks>
-        public string EventArgsTypeName { get; init; } = "global::System.EventArgs";
     }
 }
