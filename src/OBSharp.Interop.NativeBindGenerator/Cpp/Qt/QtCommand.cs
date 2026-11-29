@@ -31,7 +31,3 @@ public sealed class QtCommand : CppBaseCommand<QtCommandOptions, QTShimGenerator
             SourceFiles = options.Headers
         };
 }
-
-
-
-

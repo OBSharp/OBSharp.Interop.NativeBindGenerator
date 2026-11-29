@@ -2952,6 +2952,3 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         Nested,
     }
 }
-
-
-

@@ -2673,7 +2673,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     {
         using StringWriter writer = CreateWriter();
         writer.WriteLine("# 导出符号 → 所属共享库；供 CBindingGenerator 生成 LibraryImport 库名。");
-        writer.WriteLine("# 每行：<符号><TAB><库名>");
+        writer.WriteLine("# 每行：<库名><TAB><符号>");
         writer.WriteLine();
         foreach (ShimLibrary library in libraries)
         {
@@ -3330,15 +3330,3 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         public string ToCppExpression { get; } = toCppExpression;
     }
 }
-
-
-
-
-
-
-
-
-
-
-
-

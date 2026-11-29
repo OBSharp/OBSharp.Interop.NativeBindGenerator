@@ -529,7 +529,7 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
     /// 每次 <c>+=</c> 建一条连接、以委托为键记进表里，<c>-=</c> 用同一个委托查回并释放它。
     /// 表是该宿主实例的成员，随宿主首个文件输出。
     /// </remarks>
-    private void EmitConnectionState(HostInfo host, string handleName)
+    private static void EmitConnectionState(HostInfo host, string handleName)
     {
         if (host.FileScopedDeclarations.ContainsKey("$signalState"))
             return;
@@ -684,6 +684,3 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
         public string EventArgsTypeName { get; init; } = "global::System.EventArgs";
     }
 }
-
-
-

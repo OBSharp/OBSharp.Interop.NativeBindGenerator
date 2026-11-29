@@ -395,5 +395,3 @@ file sealed class VisitorContext(ClangCollector collector, List<CXCursor> result
 
     public Exception? Exception { get; set; }
 }
-
-

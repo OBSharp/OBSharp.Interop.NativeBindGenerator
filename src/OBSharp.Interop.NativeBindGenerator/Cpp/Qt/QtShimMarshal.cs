@@ -52,4 +52,3 @@ internal static class QtShimMarshal
             new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
     }
 }
-

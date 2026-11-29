@@ -189,6 +189,45 @@ endforeach()
 
 > 注意：`<native-name>.cmake` 这个文件名与自包含形态是 alpha.7 起的变化，alpha.5 的 `generated-libraries.cmake`（变量式 `OBSHARP_NATIVE_LIBRARIES` + 每库 `_SOURCE_DIR`）**已被移除**，迁移时请改用上面的清单 + 库列表变量。
 
+#### 符号到库名的清单格式
+
+单个库容量够用时不需要关心它；一旦导出被拆成多个库，C# 绑定就必须知道**每个符号实际在哪个库里**，否则 `LibraryImport` 会指向错误的库、运行时抛 `EntryPointNotFoundException`。`cpp`/`qt` 自己产出的清单与手工编写的清单用的是同一种格式：
+
+**每行 `<库名><TAB><符号>`，以 `#` 或 `//` 开头的行和空行被忽略。**
+
+```text
+# 导出符号 → 所属共享库；供 CBindingGenerator 生成 LibraryImport 库名。
+# 每行：<库名><TAB><符号>
+
+OBSharp.Interop.Qt.Native	cpp_shim_QAbstractAnimation_state
+OBSharp.Interop.Qt.Native	cpp_shim_QAbstractAnimation_direction
+obsharp-qt-shim.1	cpp_shim_QWidget_show
+```
+
+解析规则细节：
+
+- **分隔符**：优先用**最后一个** TAB，因此库名自身即使含 TAB 也不会切错；没有 TAB 时才退化为**第一个**空格，此时库名不能含空格。含空格的库名请用 TAB 分隔。
+- **字段顺序是库名在前、符号在后**，与文件头注释一致。
+- **符号重复时后者覆盖前者**（同一符号出现在多行时，以最后一行为准）。
+- **行尾**支持 LF 与 CRLF；UTF-8 编码，无需 BOM。
+- 清单里**没有**记录的符号回退到 `--library-name`（`cpp`/`qt` 未显式给 `--library-manifest` 时会自动指向自己产出的那份清单）。
+- 清单内容就是最终写入 `LibraryImport("...")` 的库名，因此应与原生库的**产物名**（如 `OBSharp.Interop.Qt.Native`、`obsharp-qt-shim`）一致，而不是 CMake 目标名——两者可能不同，见上文的输出名说明。
+
+手写一份清单驱动跨库绑定：
+
+```powershell
+NativeBindGenerator c `
+  --header all_exports.h `
+  --library-name default_lib `
+  --library-manifest symbols.txt `
+  --type-define-output generated/types `
+  --native-method-output generated/imports `
+  --managed-method-output generated/wrap `
+  --constant-output generated/constants
+```
+
+`--library-manifest` 适用于 `c`、`cpp`、`qt` 三个子命令；`cpp`/`qt` 给出该选项时以它为准，未给出时使用按 `--library-manifest-file-name` 计算出的自带清单。
+
 ### Qt 支持
 
 对 Qt 项目使用 `qt` 子命令：

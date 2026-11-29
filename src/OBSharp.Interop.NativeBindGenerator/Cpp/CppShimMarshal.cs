@@ -51,4 +51,3 @@ internal static class CppShimMarshal
             new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
     }
 }
-

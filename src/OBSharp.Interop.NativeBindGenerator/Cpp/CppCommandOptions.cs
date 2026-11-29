@@ -80,4 +80,3 @@ public sealed partial record class CppCommandOptions(
         );
     }
 }
-

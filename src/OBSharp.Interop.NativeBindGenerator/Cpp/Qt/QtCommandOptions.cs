@@ -41,7 +41,7 @@ public sealed partial record class QtCommandOptions(
     string ConnectionTypeName,
     string DisconnectFunctionName,
     bool UseDeleteLater
-) : ICommandOptions<QtCommandOptions>,ICppShimGeneratorOptions, IQTShimGeneratorOptions, IQtCBindingGeneratorOptions, IHeaderOptions
+) : ICommandOptions<QtCommandOptions>, ICppShimGeneratorOptions, IQTShimGeneratorOptions, IQtCBindingGeneratorOptions, IHeaderOptions
 {
     public static QtCommandOptions ParseOptions(ParseResult parseResult)
     {

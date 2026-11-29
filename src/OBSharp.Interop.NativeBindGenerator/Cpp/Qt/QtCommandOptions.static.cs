@@ -99,5 +99,3 @@ public sealed partial record class QtCommandOptions
         yield return UseDeleteLaterOption;
     }
 }
-
-

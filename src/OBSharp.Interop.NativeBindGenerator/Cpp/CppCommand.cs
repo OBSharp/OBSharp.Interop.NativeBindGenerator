@@ -30,4 +30,3 @@ public sealed class CppCommand : CppBaseCommand<CppCommandOptions, CppShimGenera
             SourceFiles = options.Headers
         };
 }
-

@@ -120,5 +120,3 @@ public sealed partial record class CppCommandOptions
         yield return LibraryManifestFileNameOption;
     }
 }
-
-

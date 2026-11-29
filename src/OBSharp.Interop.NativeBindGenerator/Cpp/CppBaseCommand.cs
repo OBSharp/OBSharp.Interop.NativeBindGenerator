@@ -37,8 +37,9 @@ public closed class CppBaseCommand<TOptions, TGenerator> : CommonCommand<TOption
 
             shim.WriteOutputs();
 
-            // 符号归属清单由 shim 写在 native 产物目录；没有清单时回退到 --library-name
-            FileInfo manifest = options.ResolveLibraryManifest();
+            // 清单优先级：命令行显式给的 --library-manifest 最高，没给才用 shim 自己写在
+            // native 产物目录下的那份；两者都没有时，绑定会回退到 --library-name
+            FileInfo manifest = options.LibraryManifest ?? options.ResolveLibraryManifest();
 
             string headerName = options.NativeName + ".h";
             // shim 头文件里含 extern "C" 与 C++ 类型注释，必须以 C++ 方式解析
@@ -77,4 +78,3 @@ public closed class CppBaseCommand<TOptions, TGenerator> : CommonCommand<TOption
         return hasError;
     }
 }
-

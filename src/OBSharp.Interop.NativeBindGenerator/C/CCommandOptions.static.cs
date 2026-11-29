@@ -235,4 +235,3 @@ public sealed partial record class CCommandOptions
         yield return QuietOption;
     }
 }
-
