@@ -181,6 +181,20 @@ public sealed partial record class CCommandOptions
         DefaultValueFactory = _ => [],
     };
 
+    public static Option<bool> ImportSystemHeadersOption { get; } = new("--import-system-headers")
+    {
+        Description = "把 -isystem 传入的系统头当成别的库：不收集其中的导出函数，其中的类型只按已有托管名引用、不生成定义。默认关闭",
+        DefaultValueFactory = _ => false,
+    };
+
+    public static Option<string[]> ImportTrimPrefixesOption { get; } = new("--import-trim-prefix")
+    {
+        Description = "计算导入类型名时要剥掉的原生前缀，通常等于另一趟的 --trim-prefix；省略时沿用 --trim-prefix",
+        Arity = ArgumentArity.ZeroOrMore,
+        AllowMultipleArgumentsPerToken = true,
+        DefaultValueFactory = _ => [],
+    };
+
     public static Option<string[]> KeywordsOption { get; } = new("--keywords")
     {
         Description = "C# 关键字列表；生成标识符时避免与这些关键字冲突",
@@ -230,6 +244,8 @@ public sealed partial record class CCommandOptions
         yield return NativeMethodAccessibilityOption;
         yield return DefaultNativeMethodsClassNameOption;
         yield return TrimPrefixesOption;
+        yield return ImportSystemHeadersOption;
+        yield return ImportTrimPrefixesOption;
         yield return KeywordsOption;
         yield return MethodsPerFileOption;
         yield return QuietOption;

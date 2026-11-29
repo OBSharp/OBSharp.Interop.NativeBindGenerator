@@ -137,4 +137,28 @@ public interface ICBindingGeneratorOptions
     /// 开启本开关可避免日志乱码。真正的错误信息不受影响。
     /// </remarks>
     bool Quiet { get; }
+
+    /// <summary>
+    /// 把系统头（<c>-isystem</c>）里的声明当成<b>别的库</b>：不收集其中的导出函数，
+    /// 其中的类型只按已有托管名引用、不生成定义。
+    /// </summary>
+    /// <remarks>
+    /// 同一个翻译单元里出现两个库时用它划边界：把不属于本库的头文件目录用 <c>-isystem</c> 传给 clang，
+    /// 那些库声称的导出与类型就不再进入本趟产物。类型不生成定义是为了让前端产物里的引用
+    /// 经外层命名空间解析到另一趟的同名类型（例如 <c>OBSharp.Interop.OBS.Frontend</c> 里的
+    /// <c>Source</c> 解析到 <c>OBSharp.Interop.OBS.Source</c>），因此另一趟必须已经生成过这些类型，
+    /// 且命名规则一致（见 <see cref="ImportTrimPrefixes"/>）。
+    /// 默认关闭：只解析一份头文件时，系统头里的声明本来就与本库无关。
+    /// </remarks>
+    bool ImportSystemHeaders => false;
+
+    /// <summary>
+    /// 计算<b>导入类型名</b>时要剥掉的原生前缀，通常等于另一趟的 <see cref="TrimPrefixes"/>。
+    /// </summary>
+    /// <remarks>
+    /// 两趟的前缀往往不同（例如 libobs 趟剥 <c>Obs</c>、前端趟剥 <c>ObsFrontend</c>），
+    /// 而导入的类型必须沿用<b>另一趟</b>的名字，否则外层命名空间解析不到。
+    /// 为空表示沿用 <see cref="TrimPrefixes"/>。
+    /// </remarks>
+    IReadOnlyList<string> ImportTrimPrefixes => [];
 }

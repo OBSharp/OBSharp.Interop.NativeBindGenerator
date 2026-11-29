@@ -23,6 +23,8 @@ public sealed class CCommand : CommonCommand<CCommandOptions>
         CBindingGenerator generator = new(options)
         {
             SourceFiles = options.Headers,
+            // 系统头里的声明属于别的库（调用方用 -isystem 划出边界），导出函数与类型都不归本趟
+            ImportSystemHeaders = options.ImportSystemHeaders,
         };
 
         var staging = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "nbg-" + Guid.NewGuid().ToString("N")));

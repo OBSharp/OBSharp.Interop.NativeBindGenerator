@@ -92,9 +92,41 @@ NativeBindGenerator c `
 
 `get_`/`set_` 成对的函数合并为属性；句柄类型的成员只有一次转发调用，因此生成表达式主体（`get => ...;`、`set => ...;`），只有 getter 时进一步简化为 `public int Value => Native_get_value(this);`。方法同样使用 `=>`。需要先通过 `fixed` 取得自身指针的结构体实例成员无法写成表达式主体，这类成员保留 `{ ... }` 块主体。
 
-分散文件可让 Roslyn 并行解析并按文件增量编译，避免单个巨大文件拖慢编译。将这些文件加入 C# 项目，并确保运行时能够加载 `--library-name` 指定的原生库。
+分散文件可让 Roslyn 并行解析并增量编译，避免单个巨大文件拖慢编译。将这些文件加入 C# 项目，并确保运行时能够加载 `--library-name` 指定的原生库。
 
-### 为 C++ 类生成包装和 C# 绑定
+#### 一个翻译单元里的多个库
+
+`frontend/api/obs-frontend-api.h` 这类头文件会 `#include <obs.h>`，于是同一个翻译单元里同时存在两个库的导出。生成器解析的是**一个**翻译单元，默认会把这些声明全部当成待绑定目标，可在同一份源码上分两趟生成时用 `-isystem` 划出边界：
+
+```powershell
+# 第一趟：libobs。库自己的头文件用 -I
+NativeBindGenerator c `
+  --header libobs/obs.h `
+  --namespace MyApp.OBS `
+  --trim-prefix Obs `
+  --library-name obs ...
+  -- -x c -I include -I libobs
+
+# 第二趟：前端 API。libobs 目录整棵改用 -isystem
+NativeBindGenerator c `
+  --header frontend/api/obs-frontend-api.h `
+  --namespace MyApp.OBS.Frontend `
+  --trim-prefix ObsFrontend `
+  --import-system-headers `
+  --import-trim-prefix Obs `
+  --library-name obs-frontend-api ...
+  -- -x c -I include -isystem libobs
+```
+
+开启 `--import-system-headers` 后，来自系统头的声明不再当作本库：
+
+- **导出函数不收集**：第二趟只得到 `obs-frontend-api` 自己的 99 个符号，`libobs` 的 1450 个不会被误绑进前端命名空间。
+- **类型只引用、不生成定义**：第二趟产物里不会出现 `Source`、`Scene`、`Darray` 这些类型的第二份定义，引用写成 `Source` 这样的简单名字，靠 C# 的外层命名空间解析到 `MyApp.OBS.Source`。
+- **导入的类型名用 `--import-trim-prefix` 计算**：两趟前缀往往不同（这里是 `Obs` 与 `ObsFrontend`），导入必须沿用另一趟的名字，否则会变成 `ObsScene` 而解析不到。
+
+因此不需要「中和 `EXPORT` 的头文件副本」，也不需要比较两趟产物去重。注意第二趟依赖第一趟已经生成过被引用到的类型：如果某个类型只在第二趟出现，它会被当成导入类型引用出去，从而指向一个并不存在的类型。反过来，第一趟不要开这个开关（`-I` 传入的头文件本来就不算系统头，开着也不影响）。
+
+#### 为 C++ 类生成包装和 C# 绑定
 
 ```powershell
 NativeBindGenerator cpp `
@@ -301,6 +333,8 @@ animation.StateChanged -= handler;   // 退订，断开同一次订阅建立的�
 | `--native-method-accessibility` | `private` | 阶段 2 导入方法的访问修饰符；默认为 `private`，使同类型内的封装可直接调用。 |
 | `--default-native-methods-class-name` | `NativeMethods` | 匹配不到宿主类型的函数与封装归入的类名。 |
 | `--trim-prefix` | 无 | 生成**托管标识符**时要剥掉的原生前缀（例如 `obs`），可重复指定。只影响类型、枚举项、函数与字段的托管名；原生符号名、`EntryPoint`、库名与注释里的原生拼写保持不变。匹配忽略大小写与下划线，`obs`、`obs_` 等价。剥完为空（整个名字就是前缀）或剥完以数字开头（`obs123` → `123`）时**不剥这条前缀**，保留原名，避免产出 `_123` 这类看不出出处的标识符。 |
+| `--import-system-headers` | 关闭 | 把 `-isystem` 传入的头文件当成**别的库**：其中的导出函数不收集，其中的类型只引用、不生成定义（见下面的[一个翻译单元里的多个库](#一个翻译单元里的多个库)）。 |
+| `--import-trim-prefix` | 沿用 `--trim-prefix` | 计算**导入类型名**时要剥掉的原生前缀，通常填另一趟的 `--trim-prefix`。两趟前缀不同时必须显式给出，否则导入的名字与另一趟不一致，外层命名空间解析不到。 |
 | `--keywords` | C# 关键字列表 | 生成标识符时用于避让的关键字集合，可覆盖。 |
 | `--methods-per-file` | `128` | 每个托管方法文件最多包含的方法或属性数量。 |
 | `--four-byte-boolean` | 关闭 | 将 `bool` 按 4 字节 `UnmanagedType.Bool` 封送；默认按 1 字节 `UnmanagedType.I1`。 |

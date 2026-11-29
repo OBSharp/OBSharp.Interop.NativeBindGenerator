@@ -27,6 +27,8 @@ public sealed partial record class CCommandOptions(
     string NativeMethodAccessibility,
     string DefaultNativeMethodsClassName,
     IReadOnlyList<string> TrimPrefixes,
+    bool ImportSystemHeaders,
+    IReadOnlyList<string> ImportTrimPrefixes,
     IReadOnlyList<string> Keywords,
     int MethodsPerFile,
     bool Quiet
@@ -55,6 +57,8 @@ public sealed partial record class CCommandOptions(
             parseResult.GetRequiredValue(NativeMethodAccessibilityOption),
             parseResult.GetRequiredValue(DefaultNativeMethodsClassNameOption),
             parseResult.GetRequiredValue(TrimPrefixesOption),
+            parseResult.GetValue(ImportSystemHeadersOption),
+            parseResult.GetRequiredValue(ImportTrimPrefixesOption),
             parseResult.GetRequiredValue(KeywordsOption),
             parseResult.GetValue(MethodsPerFileOption),
             parseResult.GetValue(QuietOption)

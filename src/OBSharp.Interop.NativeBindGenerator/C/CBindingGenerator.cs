@@ -30,6 +30,26 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         .Where(prefix => prefix.Length is not 0)
         .Distinct(StringComparer.Ordinal)];
 
+    /// <summary>
+    /// 计算导入类型名时使用的前缀集合；<see cref="ICBindingGeneratorOptions.ImportTrimPrefixes"/> 为空时沿用本趟的。
+    /// </summary>
+    /// <remarks>
+    /// 两趟的前缀通常不同（libobs 趟剥 <c>Obs</c>、前端趟剥 <c>ObsFrontend</c>），而导入的类型必须沿用
+    /// <b>另一趟</b>的名字，所以这里单独维护一份，不能复用 <see cref="_trimPrefixes"/>。
+    /// </remarks>
+    private readonly string[] _importTrimPrefixes = [.. (options.ImportTrimPrefixes.Count is 0
+            ? options.TrimPrefixes
+            : options.ImportTrimPrefixes)
+        .Where(prefix => prefix.Length is not 0)
+        .Select(TrimPrefixKey)
+        .Where(prefix => prefix.Length is not 0)
+        .Distinct(StringComparer.Ordinal)];
+
+    /// <summary>
+    /// 系统头里已由另一趟生成、本趟只引用的类型：原生声明游标哈希 → 托管类型名。
+    /// </summary>
+    private readonly Dictionary<uint, string> _importedTypes = [];
+
     private readonly Dictionary<uint, TypeState> _typeStates = [];
     private readonly Dictionary<uint, HostKind> _hostKinds = [];
     private readonly Dictionary<uint, string> _nativeSpellings = [];
@@ -625,6 +645,33 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         };
     }
 
+    /// <summary>
+    /// 声明位于系统头时，按另一趟已经生成的托管名引用它；不属于系统头或未开启导入时返回 <c>null</c>。
+    /// </summary>
+    /// <remarks>
+    /// 只分配名字、不写类型文件：调用方用 <c>-isystem</c> 划出的头文件属于别的库，
+    /// 那些类型由另一趟生成在本命名空间之外，本趟的产物靠 C# 外层命名空间解析找到它们。
+    /// 名字仍占用 <see cref="_usedTypeNames"/>，因此本趟自己的类型不会与导入的名字撞车。
+    /// </remarks>
+    private string? TryImportType(CXCursor declaration, string conflictSuffix)
+    {
+        if (!options.ImportSystemHeaders)
+            return null;
+
+        uint key = KeyOf(declaration);
+        if (_importedTypes.TryGetValue(key, out string? existing))
+            return existing;
+
+        if (!declaration.Location.IsInSystemHeader)
+            return null;
+
+        string name = AllocateManagedTypeName(
+            EscapeIdentifier(TrimImportPrefix(NativeTypeName(declaration)).Pascalize()),
+            conflictSuffix);
+        _importedTypes[key] = name;
+        return name;
+    }
+
     private string EnsureRecordName(CXCursor declaration)
     {
         uint key = KeyOf(declaration);
@@ -636,6 +683,10 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
             return existing.Name;
         }
+
+        // 系统头里的记录属于别的库：只按另一趟的名字引用，不生成定义（也不登记宿主/句柄）
+        if (TryImportType(declaration, "Type") is { } imported)
+            return imported;
 
         CXCursor definition = declaration.Definition;
         if (definition.IsNull)
@@ -681,6 +732,10 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             return existing.Name;
         }
 
+        // 系统头里的枚举属于别的库：只按另一趟的名字引用
+        if (TryImportType(declaration, "Type") is { } imported)
+            return imported;
+
         CXCursor definition = declaration.Definition;
         if (definition.IsNull)
             throw new NotSupportedException($"枚举 {declaration.Spelling} 没有完整定义");
@@ -724,6 +779,17 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         }
 
         string prefix = CommonEnumeratorPrefix(declaration);
+
+        // 系统头里的匿名枚举同样只引用不生成；名字仍按「公共前缀」规则算，与另一趟一致
+        if (options.ImportSystemHeaders && declaration.Location.IsInSystemHeader)
+        {
+            string importedName = prefix.Length is 0
+                ? EscapeIdentifier(TrimImportPrefix(NativeTypeName(declaration)).Pascalize())
+                : EscapeIdentifier(PascalCaseName(TrimImportPrefix(prefix)));
+            _importedTypes[key] = AllocateManagedTypeName(importedName, prefix.Length is 0 ? "Type" : "Enum");
+            return _importedTypes[key];
+        }
+
         TypeState state = new(prefix.Length is 0
             // 枚举项之间没有公共词前缀时没有可用的语义名，退回按声明序号生成的匿名名
             ? AllocateTypeName(NativeTypeName(declaration), "Type")
@@ -839,9 +905,30 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// <c>_123</c> 这种看不出出处的标识符。
     /// </remarks>
     private protected string TrimPrefix(string name)
+        => StripPrefixes(name, _trimPrefixes);
+
+    /// <summary>
+    /// 按 <see cref="ICBindingGeneratorOptions.ImportTrimPrefixes"/> 剥掉原生前缀，用于系统头里的导入类型。
+    /// </summary>
+    /// <remarks>
+    /// 与 <see cref="TrimPrefix"/> 规则相同，只是前缀集合换成另一趟的：导入的类型必须与另一趟同名，
+    /// 否则外层命名空间解析不到（例如前端趟按 <c>ObsFrontend</c> 剥完会得到 <c>ObsScene</c>）。
+    /// </remarks>
+    private string TrimImportPrefix(string name)
+        => StripPrefixes(name, _importTrimPrefixes);
+
+    /// <summary>
+    /// 按给定的前缀集合逐个剥掉原生前缀，返回剩余部分。
+    /// </summary>
+    /// <remarks>
+    /// 两种情况下这一条前缀不剥、保留原名：剥完为空（整个名字就是前缀），以及剥完以数字开头
+    /// （<c>obs123</c> → <c>123</c>）。后者说明前缀与名字之间没有词边界，剥掉只会剩下
+    /// <c>_123</c> 这种看不出出处的标识符。
+    /// </remarks>
+    private static string StripPrefixes(string name, string[] prefixes)
     {
         string remainder = name;
-        foreach (string prefix in _trimPrefixes)
+        foreach (string prefix in prefixes)
         {
             int length = MatchingPrefixLength(remainder, prefix);
             if (length is 0 || length >= remainder.Length)
