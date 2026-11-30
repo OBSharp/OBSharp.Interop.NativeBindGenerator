@@ -1918,8 +1918,10 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
                     if (pointee.kind is CXTypeKind.CXType_Void)
                         return "void*";
 
+                    // 指针形参按真实句柄类型写（cpp_shim_QString*），不抹成 void*：
+                    // C 侧本来就是具名指针类型，托管侧因此能映射成对应句柄而不是 nint
                     if (pointee.kind is CXTypeKind.CXType_Record)
-                        return indirect ? HandlePointerOrNull(pointee.Declaration, "**") : "void*";
+                        return HandlePointerOrNull(pointee.Declaration, indirect ? "**" : "*");
 
                     string? scalar = ScalarCType(pointee);
                     return scalar is null ? null : scalar + "*";
@@ -1928,10 +1930,11 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
             case CXTypeKind.CXType_LValueReference:
             case CXTypeKind.CXType_RValueReference:
                 {
-                    // 引用在 C 侧一律降级为指针，实现里再解引用
+                    // 引用在 C 侧一律降级为指针，实现里再解引用；指针类型同样按真实句柄写，
+                    // 不写 void*——否则托管侧的形参会退化成 nint，调用方还得自己转指针
                     CXType pointee = Canonical(canonical.PointeeType);
                     if (pointee.kind is CXTypeKind.CXType_Record)
-                        return indirect ? HandlePointerOrNull(pointee.Declaration, "**") : "void*";
+                        return HandlePointerOrNull(pointee.Declaration, indirect ? "**" : "*");
 
                     string? scalar = ScalarCType(pointee);
                     return scalar is null ? null : scalar + "*";
