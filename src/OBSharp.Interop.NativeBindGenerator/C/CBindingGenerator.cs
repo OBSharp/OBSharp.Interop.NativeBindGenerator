@@ -54,7 +54,11 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     private readonly Dictionary<uint, HostKind> _hostKinds = [];
     private readonly Dictionary<uint, string> _nativeSpellings = [];
     private readonly Dictionary<string, string> _typeSources = [with(StringComparer.Ordinal)];
-    private readonly Dictionary<uint, string> _createFunctions = [];
+    /// <summary>
+    /// 句柄的 create 函数：同一个句柄可以有多个重载构造函数（cpp/qt 的 type_new__overload__*），
+    /// 因此按句柄登记一组名字，不能只留第一个。
+    /// </summary>
+    private readonly Dictionary<uint, HashSet<string>> _createFunctions = [];
     private readonly Dictionary<uint, string> _releaseFunctions = [];
     private readonly Dictionary<uint, HostInfo> _handleHosts = [];
     private readonly List<HostInfo> _hosts = [];
@@ -68,6 +72,11 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// 已分配的方法成员名及其参数类型签名：同名不同签名是合法的 C# 重载，完全相同时才需要消歧。
     /// </summary>
     private readonly Dictionary<(string Host, string Name), List<string>> _methodSignatures = [];
+
+    /// <summary>
+    /// 已分配的构造函数签名：同一类型的构造函数不能有两个相同签名，撞车时要退回静态方法。
+    /// </summary>
+    private readonly Dictionary<string, List<string>> _constructorSignatures = [with(StringComparer.Ordinal)];
 
     /// <summary>
     /// 被 <see cref="AllocateMemberName"/> 判定为与 <see cref="System.Runtime.InteropServices.SafeHandle"/> 成员重名、
@@ -1404,7 +1413,11 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             if (LooksLikeCreate(name)
                 && TryGetOpaqueRecord(result, out CXCursor createTarget))
             {
-                _createFunctions.TryAdd(KeyOf(createTarget), name);
+                uint createKey = KeyOf(createTarget);
+                if (!_createFunctions.TryGetValue(createKey, out HashSet<string>? creates))
+                    _createFunctions[createKey] = creates = [with(StringComparer.Ordinal)];
+
+                creates.Add(name);
             }
         }
     }
@@ -1500,8 +1513,8 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
     private bool IsCreateFunctionOf(uint handleKey)
         => _currentFunction is not null
-            && _createFunctions.TryGetValue(handleKey, out string? create)
-            && create == _currentFunction;
+            && _createFunctions.TryGetValue(handleKey, out HashSet<string>? creates)
+            && creates.Contains(_currentFunction);
 
     // ---- 宿主 ----
 
@@ -1823,6 +1836,15 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
                     if (info.Parameters.Count is 0)
                     {
                         info.Host.Members.Add(BuildHandleFactory(info));
+                        continue;
+                    }
+
+                    // 构造函数不能像方法那样靠逻辑名区分重载：同一签名只能有一个。
+                    // 撞上基类的 (nint, bool)/( ) 或更早的同签名 create 时，退回静态工厂式方法
+                    if (AddConstructorSignature(info.Host, ConstructorSignature(info)) is false)
+                    {
+                        info.MemberName = AllocateMethodName(info.Host, info.ManagedName, info);
+                        info.Host.Members.Add(CSharpWrapGenerator.EmitMethod(BuildWrapFunction(info)));
                         continue;
                     }
 
@@ -2383,7 +2405,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             {
                 host = handleHost;
                 remainder = logicalName;
-                isCreate = _createFunctions.TryGetValue(handleHost.Key, out string? createName) && createName == name;
+                isCreate = _createFunctions.TryGetValue(handleHost.Key, out HashSet<string>? createNames) && createNames.Contains(name);
             }
 
             CXCursor function = cursor;
@@ -2452,9 +2474,9 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// </summary>
     private HostInfo? ResolveHandleHost(string functionName)
     {
-        foreach ((uint key, string create) in _createFunctions)
+        foreach ((uint key, HashSet<string> creates) in _createFunctions)
         {
-            if (create == functionName)
+            if (creates.Contains(functionName))
                 return _handleHosts.GetValueOrDefault(key);
         }
 
@@ -2612,6 +2634,31 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
         return type;
     }
+
+    /// <summary>
+    /// 登记构造函数签名，返回是否成功（同签名已存在时返回 false，表示不能用构造函数形态）。
+    /// </summary>
+    /// <remarks>
+    /// 基类句柄类型自带 <c>Xxx(nint handle, bool ownsHandle)</c> 与 <c>Xxx()</c> 两个公开构造函数，
+    /// 它们占用的签名要先占位，避免 create 生成出同名同签名的构造函数（CS0111）。
+    /// </remarks>
+    private bool AddConstructorSignature(HostInfo host, string signature)
+    {
+        if (!_constructorSignatures.TryGetValue(host.Name, out List<string>? signatures))
+            _constructorSignatures[host.Name] = signatures = ["nint, bool", ""];
+
+        if (signatures.Contains(signature))
+            return false;
+
+        signatures.Add(signature);
+        return true;
+    }
+
+    /// <summary>
+    /// 构造函数的签名：形参类型 + 尾部必然存在的 <c>bool ownsHandle</c>。
+    /// </summary>
+    private static string ConstructorSignature(FunctionInfo info)
+        => string.Join(", ", info.Parameters.Select(parameter => NormalizeTypeText(parameter.Mapped.Type))) + ", bool";
 
     private static readonly (string LongForm, string Alias)[] PrimitiveAliases =
     [
