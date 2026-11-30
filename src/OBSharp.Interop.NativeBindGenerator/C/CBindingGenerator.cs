@@ -79,6 +79,12 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     private readonly Dictionary<string, List<string>> _constructorSignatures = [with(StringComparer.Ordinal)];
 
     /// <summary>
+    /// 逻辑成员名 → 实际消歧后的名字：同一逻辑名的所有重载共用一个落选名，
+    /// 否则会排出 X_、X__、X___ 这种越叠越多的下划线。
+    /// </summary>
+    private readonly Dictionary<(string Host, string Candidate), string> _methodNameOverrides = [];
+
+    /// <summary>
     /// 被 <see cref="AllocateMemberName"/> 判定为与 <see cref="System.Runtime.InteropServices.SafeHandle"/> 成员重名、
     /// 从而追加了下划线后缀的成员，键为宿主类型名与最终成员名。
     /// </summary>
@@ -227,11 +233,13 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         if (usage is TypeUsage.Return)
             return new(handleName, [], spelling);
 
+        // SafeHandle 及其派生类都不允许为 null：空值由各句柄类型的 Null 静态实例表达，
+        // 因此包装 API 与导入声明都用具体类型 / 基类本身，不带 ?
         return new(
-            handleName + "?",
+            handleName,
             [$"MarshalUsing(typeof({SafeHandleMarshallerName(handleName)}))"],
             spelling,
-            ImportType: "SafeHandle?");
+            ImportHandleType(handleName));
     }
 
     /// <summary>
@@ -477,14 +485,14 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             if (usage is TypeUsage.Return)
                 return new(EnsureRecordName(declaration), [], spelling);
 
-            // 包装 API 用 Xxx?，导入声明用 SafeHandle?：marshaler 按 SafeHandle 基类声明，
-            // 若导入签名写 Xxx? 则源生成器找不到匹配的 CustomMarshaller 而报 SYSLIB1051
+            // SafeHandle 及其派生类都不允许为 null，空值用 Xxx.Null 表达；
+            // 导入声明仍按 SafeHandle 基类写：marshaler 按基类型声明，写具体类型会让源生成器找不到匹配（SYSLIB1051）
             string handleName = EnsureRecordName(declaration);
             return new(
-                handleName + "?",
+                handleName,
                 [$"MarshalUsing(typeof({SafeHandleMarshallerName(handleName)}))"],
                 spelling,
-                ImportType: "SafeHandle?");
+                ImportHandleType(handleName));
         }
 
         if (canonicalPointee.kind is CXTypeKind.CXType_Enum)
@@ -519,6 +527,15 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         => marshallerName.Length is 0
             ? ["MarshalAs(UnmanagedType.LPUTF8Str)"]
             : [$"MarshalUsing(typeof({marshallerName}))"];
+
+    /// <summary>
+    /// 导入声明里句柄形参的类型：泛型 marshaller（<c>&lt;T&gt;</c>）按具体句柄实例化，
+    /// 非泛型 marshaller 是按 <c>SafeHandle</c> 基类声明的，只能写基类名。
+    /// </summary>
+    private string ImportHandleType(string handleName)
+        => options.SafeHandleMarshallerName.Contains("<T>", StringComparison.Ordinal)
+            ? handleName
+            : "SafeHandle";
 
     private string SafeHandleMarshallerName(string handleName)
     {
@@ -1158,6 +1175,13 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         writer.WriteLine();
         writer.WriteLine("{");
         writer.WriteLine("    public override bool IsInvalid => handle is 0;");
+        writer.WriteLine();
+        // SafeHandle 及其派生类不能为 null：缺省 / 无值统一用 Null 这个共享实例表达
+        writer.WriteLine("    /// <summary>");
+        writer.WriteLine("    /// 表示「空句柄」的共享实例；句柄类型不可为 null，需要表达缺省值时用它。");
+        writer.WriteLine("    /// </summary>");
+        // 显式转成 nint：句柄还可能有一个吃枚举的 create 构造函数，字面量 0 在两个重载之间会有二义性（CS0121）
+        writer.WriteLine("    public static " + name + " Null => field ??= new((nint)0, false);");
         writer.WriteLine();
 
         if (keepsCallbackContext)
@@ -2580,7 +2604,10 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// </summary>
     private string AllocateMethodName(HostInfo host, string candidate, FunctionInfo info)
     {
-        string name = EscapeIdentifier(candidate);
+        // 同一逻辑名的所有重载共用一个落选名
+        string name = _methodNameOverrides.TryGetValue((host.Name, candidate), out string? overridden)
+            ? overridden
+            : EscapeIdentifier(candidate);
         (string Host, string Name) key = (host.Name, name);
         string signature = OverloadSignature(info);
 
@@ -2605,6 +2632,9 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             key = (host.Name, name);
         }
         while (!_usedMemberNames.Add(key));
+
+        // 记下落选名：下一次同名重载直接复用，不要再叠一层下划线
+        _methodNameOverrides.TryAdd((host.Name, candidate), name);
 
         if (renamed)
             _renamedHandleMembers.Add((host.Name, name));
@@ -2740,8 +2770,8 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             return;
         }
 
-        string name = AllocateMemberName(info.Host, info.PropertyName!);
-        PropertyDraft draft = new(info.Host, name, info.IsInstance);
+        // 候选名：属性是否真的生成、是否被方法抢先占用，要等所有方法命名完（EmitProperties）再定
+        PropertyDraft draft = new(info.Host, info.PropertyName!, info.IsInstance);
         drafts.Add(draft);
         _propertyDrafts.Add(draft);
         Attach(draft, info);
@@ -2774,8 +2804,38 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
                      .OrderBy(draft => draft.Host.Name, StringComparer.Ordinal)
                      .ThenBy(draft => draft.Name, StringComparer.Ordinal))
         {
+            // 只写属性没有意义：value 只进不出，调用方读不回状态，改回普通方法
+            if (draft.Getter is null)
+            {
+                EmitAccessorAsMethod(draft.Setter!);
+                continue;
+            }
+
+            // 方法已经占用了这个名字（方法可以重载、属性不行）：属性退化成方法，
+            // 这样 count() 与 count(QChar, int) 之类才能并进同一个重载集合
+            if (_usedMemberNames.Add((draft.Host.Name, draft.Name)) is false)
+            {
+                EmitAccessorAsMethod(draft.Getter);
+                if (draft.Setter is { } setter)
+                    EmitAccessorAsMethod(setter);
+
+                continue;
+            }
+
             draft.Host.Members.Add(CSharpWrapGenerator.EmitProperty(BuildWrapProperty(draft)));
         }
+    }
+
+    /// <summary>
+    /// 把属性草稿转换为封装生成器的输入；访问器复用方法封装逻辑，保持与普通方法一致的 Span 处理。
+    /// </summary>
+    /// <summary>
+    /// 把访问器降级成普通方法（属性合并失败或只写属性时走这里）。
+    /// </summary>
+    private void EmitAccessorAsMethod(FunctionInfo info)
+    {
+        info.MemberName = AllocateMethodName(info.Host, info.ManagedName, info);
+        info.Host.Members.Add(CSharpWrapGenerator.EmitMethod(BuildWrapFunction(info)));
     }
 
     /// <summary>
