@@ -65,6 +65,11 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     private readonly HashSet<(string Host, string Name)> _usedMemberNames = [];
 
     /// <summary>
+    /// 已分配的方法成员名及其参数类型签名：同名不同签名是合法的 C# 重载，完全相同时才需要消歧。
+    /// </summary>
+    private readonly Dictionary<(string Host, string Name), List<string>> _methodSignatures = [];
+
+    /// <summary>
     /// 被 <see cref="AllocateMemberName"/> 判定为与 <see cref="System.Runtime.InteropServices.SafeHandle"/> 成员重名、
     /// 从而追加了下划线后缀的成员，键为宿主类型名与最终成员名。
     /// </summary>
@@ -1839,7 +1844,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
             if (info.Role is FunctionRole.Method || info.PropertyName is null)
             {
-                info.MemberName = AllocateMemberName(info.Host, info.ManagedName);
+                info.MemberName = AllocateMethodName(info.Host, info.ManagedName, info);
                 info.Host.Members.Add(CSharpWrapGenerator.EmitMethod(BuildWrapFunction(info)));
                 continue;
             }
@@ -2359,6 +2364,10 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         if (name.Length is 0)
             throw new NotSupportedException("函数声明没有名称");
 
+        // 符号名里重载标记之后是参数类型后缀：宿主匹配、前缀剥离与属性名推导都只看逻辑名。
+        // 原生全名仍用于 EntryPoint、库名与注释，两者不能混用
+        string logicalName = LogicalNameOf(name);
+
         _currentFunction = name;
         try
         {
@@ -2368,17 +2377,17 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             bool isCreate = false;
             if (handleHost is null)
             {
-                host = ResolveHost(name, out remainder);
+                host = ResolveHost(logicalName, out remainder);
             }
             else
             {
                 host = handleHost;
-                remainder = name;
+                remainder = logicalName;
                 isCreate = _createFunctions.TryGetValue(handleHost.Key, out string? createName) && createName == name;
             }
 
             CXCursor function = cursor;
-            FunctionInfo info = new(function, name, TrimPrefix(name), host, remainder, handleHost is not null)
+            FunctionInfo info = new(function, name, TrimPrefix(logicalName), host, remainder, handleHost is not null)
             {
                 CallConv = function.Type.FunctionTypeCallingConv switch
                 {
@@ -2396,7 +2405,9 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             info.Return = returnType;
             info.ReturnComment = returnComment;
             info.ReturnAttributes = returnAttributes;
-            info.SelfIndex = FindSelfIndex(function, host);
+            // 句柄的 create/release 关联函数没有 self：构造函数的首参很可能就是同类型的指针
+            //（QObject(QObject *parent)），按 self 处理会把形参吃掉，导入与调用两边对不上
+            info.SelfIndex = handleHost is null ? FindSelfIndex(function, host) : -1;
 
             if (info.SelfIndex >= 0)
             {
@@ -2425,7 +2436,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             info.Role = DetermineRole(info);
             info.PropertyName = info.Role is FunctionRole.Method
                 ? null
-                : TryGetPropertyName(info.NativeName, host, remainder, info.TrimmedName);
+                : TryGetPropertyName(logicalName, host, remainder, info.TrimmedName);
             info.ManagedName = ManagedMemberName(info);
 
             return info;
@@ -2529,6 +2540,98 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             : info.Remainder;
         return source.Pascalize();
     }
+
+    /// <summary>
+    /// 原生符号的逻辑成员名：截掉重载标记之后的部分（cpp_shim_X_f__overload__i → cpp_shim_X_f）。
+    /// </summary>
+    /// <remarks>
+    /// 标记由 cpp/qt shim 写在参数类型后缀前面；C 头文件里没有这个标记，名字原样返回。
+    /// </remarks>
+    private static string LogicalNameOf(string nativeName)
+    {
+        int index = nativeName.IndexOf(Cpp.CppShimGenerator.OverloadMarker, StringComparison.Ordinal);
+        return index < 0 ? nativeName : nativeName[..index];
+    }
+
+    /// <summary>
+    /// 方法成员名：同名但参数类型不同视为 C# 重载、保留同名；签名完全相同才按旧规则追加下划线。
+    /// </summary>
+    private string AllocateMethodName(HostInfo host, string candidate, FunctionInfo info)
+    {
+        string name = EscapeIdentifier(candidate);
+        (string Host, string Name) key = (host.Name, name);
+        string signature = OverloadSignature(info);
+
+        if (_usedMemberNames.Add(key))
+        {
+            _methodSignatures[key] = [signature];
+            return name;
+        }
+
+        // 名字已被占用：只有「同样是方法且签名不同」才能当重载
+        if (_methodSignatures.TryGetValue(key, out List<string>? signatures) && signatures.Contains(signature) is false)
+        {
+            signatures.Add(signature);
+            return name;
+        }
+
+        // 同名同签名，或与属性/工厂撞名：按旧规则消歧
+        bool renamed = host.Kind is HostKind.Handle && SafeHandleMemberNames.Contains(candidate);
+        do
+        {
+            name += "_";
+            key = (host.Name, name);
+        }
+        while (!_usedMemberNames.Add(key));
+
+        if (renamed)
+            _renamedHandleMembers.Add((host.Name, name));
+
+        return name;
+    }
+
+    /// <summary>
+    /// 重载签名：只看托管侧形参类型。返回类型不参与重载，实例/静态也不参与——
+    /// 同名的实例方法与静态方法在 C# 里同样冲突，必须当作同一签名。
+    /// </summary>
+    private static string OverloadSignature(FunctionInfo info)
+        => string.Join(", ", BuildWrapParameters(info).Select(parameter => NormalizeTypeText(parameter.Type)));
+
+    /// <summary>
+    /// 重载比较用的类型文本归一化。
+    /// </summary>
+    /// <remarks>
+    /// 同一个托管类型可能来自两条映射路径：<c>char</c> 走 <c>--map-type</c> 得到
+    /// <c>global::System.Byte</c>，<c>quint8</c> 按宽度落到 <c>byte</c>。文本不同但类型相同，
+    /// 不归一化就会把两条签名判成不同重载，生成 CS0111。
+    /// </remarks>
+    private static string NormalizeTypeText(string type)
+    {
+        foreach ((string longForm, string alias) in PrimitiveAliases)
+            type = type.Replace(longForm, alias, StringComparison.Ordinal);
+
+        return type;
+    }
+
+    private static readonly (string LongForm, string Alias)[] PrimitiveAliases =
+    [
+        ("global::System.Byte", "byte"),
+        ("global::System.SByte", "sbyte"),
+        ("global::System.Int16", "short"),
+        ("global::System.UInt16", "ushort"),
+        ("global::System.Int32", "int"),
+        ("global::System.UInt32", "uint"),
+        ("global::System.Int64", "long"),
+        ("global::System.UInt64", "ulong"),
+        ("global::System.Single", "float"),
+        ("global::System.Double", "double"),
+        ("global::System.Boolean", "bool"),
+        ("global::System.Char", "char"),
+        ("global::System.IntPtr", "nint"),
+        ("global::System.UIntPtr", "nuint"),
+        ("global::System.Object", "object"),
+        ("global::System.String", "string"),
+    ];
 
     private string AllocateMemberName(HostInfo host, string candidate)
     {

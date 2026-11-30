@@ -15,7 +15,8 @@ namespace OBSharp.Interop.NativeBindGenerator.Cpp;
 /// 完整流程为 ClangCollector → 本生成器 → ClangCollector（重新解析 shim 头文件）
 /// → <see cref="C.CBindingGenerator"/> → <see cref="Wrap.CSharpWrapGenerator"/>。
 /// C++ 类和结构体在 C# 侧一律以 <c>struct</c> 呈现：构造映射为 <c>type_new</c>，
-/// 析构映射为 <c>type_finalize</c>，成员函数映射为 <c>type_method</c>；重载按参数类型追加后缀区分。
+/// 析构映射为 <c>type_finalize</c>，成员函数映射为 <c>type_method</c>；带参数的成员在逻辑名后接 <c>__overload__</c>
+/// 再拼参数类型后缀，C# 侧据此截出逻辑名并生成真正的重载。
 /// 派生类（如 <c>QTShimGenerator</c>）通过覆盖 <see cref="SkipMember"/>、<see cref="ScalarCType"/>、
 /// <see cref="BuildToCppExpression"/> 等钩子实现框架特化，而不必复制整套发现与输出逻辑。
 /// </remarks>
@@ -1856,7 +1857,16 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         => type.IsConstQualified ? "const " : "";
 
     /// <summary>
-    /// 重载后缀：由参数类别字母拼接。
+    /// 重载标记：它之后的部分是「参数类型后缀」，之前的才是逻辑成员名。
+    /// </summary>
+    /// <remarks>
+    /// C 导出不能重载，同名成员只能靠后缀区分；C# 侧要生成真正的重载，就必须知道后缀从哪开始。
+    /// 标记用双下划线包起来，既在符号名里一眼可辨，也不会和普通成员名混淆。
+    /// </remarks>
+    internal const string OverloadMarker = "__overload__";
+
+    /// <summary>
+    /// 重载后缀：参数类别字母拼接，前面加上重载标记。
     /// </summary>
     protected static string BuildSymbol(string baseName, List<ShimParameterInfo> parameters)
     {
@@ -1864,7 +1874,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
             return baseName;
 
         string suffix = string.Concat(parameters.Select(parameter => parameter.Suffix));
-        return baseName + "_" + suffix;
+        return baseName + OverloadMarker + suffix;
     }
 
     protected virtual string ParameterSuffix(CXType canonical)
