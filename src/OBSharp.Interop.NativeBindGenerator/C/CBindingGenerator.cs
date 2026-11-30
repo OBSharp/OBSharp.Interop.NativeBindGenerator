@@ -698,8 +698,19 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             if (_handleHosts.TryGetValue(key, out HostInfo? knownHandle))
                 return knownHandle.Name;
 
-            // 由子类登记的包装类型（例如 Qt 的信号连接句柄）已在识别阶段写好了骨架
-            string handleName = RegisterWrapperType(declaration, "_handle", EmitPlainHandleType, out _);
+            // 由子类登记的包装类型（例如 Qt 的信号连接句柄）已在识别阶段写好了骨架。
+            // 头里登记过释放函数（void f(T*)）时，ReleaseHandle 必须真的调用它，否则句柄永远不会释放原生对象
+            string? release = ReleaseFunctionOf(key);
+            string handleName = RegisterWrapperType(
+                declaration,
+                "_handle",
+                (name, nativeName) => EmitHandleType(
+                    name,
+                    nativeName,
+                    EscapeIdentifierOrNull(release),
+                    disconnectFunctionName: null,
+                    keepsCallbackContext: false),
+                out _);
             return handleName;
         }
 
