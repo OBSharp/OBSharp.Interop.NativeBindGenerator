@@ -237,7 +237,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         // 因此包装 API 与导入声明都用具体类型 / 基类本身，不带 ?
         return new(
             handleName,
-            [$"MarshalUsing(typeof({SafeHandleMarshallerName(handleName)}))"],
+            [],
             spelling,
             handleName);
     }
@@ -485,11 +485,11 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
                 return new(EnsureRecordName(declaration), [], spelling);
 
             // SafeHandle 及其派生类都不允许为 null，空值用 Xxx.Null 表达；
-            // 导入声明仍按 SafeHandle 基类写：marshaler 按基类型声明，写具体类型会让源生成器找不到匹配（SYSLIB1051）
+            // 形参直接写具体句柄类型：LibraryImport 对 SafeHandle 派生类型自带封送，不需要 MarshalUsing
             string handleName = EnsureRecordName(declaration);
             return new(
                 handleName,
-                [$"MarshalUsing(typeof({SafeHandleMarshallerName(handleName)}))"],
+                [],
                 spelling,
                 handleName);
         }
@@ -528,15 +528,6 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             : [$"MarshalUsing(typeof({marshallerName}))"];
 
 
-    /// <summary>
-    /// 句柄形参与返回值使用的 marshaller：直接用 .NET 内置的 <c>SafeHandleMarshaller&lt;T&gt;</c>。
-    /// </summary>
-    /// <remarks>
-    /// 句柄不可为 null（空值用各句柄类型的 <c>Null</c> 实例表达），因此不再需要自定义的可空句柄
-    /// marshaller；内置的是泛型版本，形参直接写具体句柄类型即可。
-    /// </remarks>
-    private static string SafeHandleMarshallerName(string handleName)
-        => "global::System.Runtime.InteropServices.Marshalling.SafeHandleMarshaller<" + handleName + ">";
 
     /// <summary>
     /// 在 typedef 链上查找 <see cref="ICBindingGeneratorOptions.TypeMap"/> 中的名称，处理 <c>const size_t</c> 等写法。
