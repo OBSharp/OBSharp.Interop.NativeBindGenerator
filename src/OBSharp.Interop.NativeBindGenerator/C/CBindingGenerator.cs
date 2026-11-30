@@ -2907,17 +2907,14 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         writer.Write(string.Join(", ", parameters));
         writer.WriteLine(") : base(0, ownsHandle)");
         writer.WriteLine("{");
-        // 导入返回的已经是 MarshalUsing 构造好的句柄实例，这里只需要把它的原生值接过来。
+        // 直接拿 create 返回的原始指针：不走 SafeHandle 封送，省掉一个随即被弃用的托管实例。
         // 基类构造的是无效句柄（handle 为 0），所有权语义已经按 ownsHandle 设好，
         // 因此这里必须把指针显式接管过来，否则这个实例永远不会释放原生对象
-        writer.Write("    var created = ");
+        writer.Write("    SetHandle(unsafe_");
         writer.Write(info.ImportName);
         writer.Write('(');
         writer.Write(string.Join(", ", info.Parameters.Select(parameter => parameter.Name)));
-        writer.WriteLine(");");
-        writer.WriteLine("    SetHandle(created.DangerousGetHandle());");
-        // 刚接管的这个句柄实例本身不能再释放一次原生对象：所有权已经转移给新实例
-        writer.WriteLine("    created.SetHandleAsInvalid();");
+        writer.WriteLine("));");
         writer.Write("}");
         return writer.ToString();
     }
@@ -2926,6 +2923,8 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     {
         // 导入方法沿用原生函数名，便于在托管封装中直接对照原生原型
         info.ImportName = EscapeIdentifier(info.NativeName);
+
+
 
         using StringWriter source = CreateWriter();
         source.WriteLine("/// <summary>");
@@ -2963,8 +2962,52 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         source.Write(");");
 
         info.Host.Imports.Add(source.ToString());
+
+        // 会被生成为构造函数的 create 再多产出返回原始指针的版本：走 SafeHandle 封送时 marshaller
+        // 会先构造一个托管句柄实例，构造函数里只是取出它的原生指针随即弃用——每构造一个对象
+        // 就多一个待回收对象。同名构造函数签名撞车、这条 create 退化成静态方法时仍用上面那份，
+        // 所以两个声明都留着（未使用的那个是 private，不产生运行时开销）
+        if (IsConstructorBoundCreate(info))
+            info.Host.Imports.Add(BuildRawPointerImport(info));
     }
 
+    /// <summary>
+    /// 该 create 函数是否会被生成为构造函数（即带参数的 create）。
+    /// </summary>
+    private static bool IsConstructorBoundCreate(FunctionInfo info)
+        => info.IsHandleAssociate && info.IsCreateAssociate && info.Parameters.Count is not 0;
+
+    /// <summary>
+    /// 与 <see cref="EmitImport"/> 同一符号、返回原始指针（<c>nint</c>）的导入声明。
+    /// </summary>
+    /// <remarks>
+    /// 名字加 <c>unsafe_</c> 前缀，且永远 <c>private</c>：它只给构造函数取原生指针用，
+    /// 不跟随 <c>--native-method-accessibility</c>——把裸指针外露等于绕开 SafeHandle 的所有权与释放语义。
+    /// 构造函数的 create 不再产出 SafeHandle 返回版本，免得那份声明变成死代码。
+    /// </remarks>
+    private string BuildRawPointerImport(FunctionInfo info)
+    {
+        using StringWriter source = CreateWriter();
+        source.WriteLine("/// <summary>");
+        source.Write("/// 原生声明（返回原始指针，不经过 SafeHandle 封送）：<c>");
+        source.Write(XmlEscape(NativeSignature(info.Cursor, info.NativeName, info.IsVariadic)));
+        source.WriteLine("</c>");
+        source.WriteLine("/// </summary>");
+        source.Write("[LibraryImport(\"");
+        source.Write(Escape(LibraryOf(info.NativeName)));
+        source.Write("\", EntryPoint = \"");
+        source.Write(Escape(info.NativeName));
+        source.WriteLine("\")]");
+        source.Write("[UnmanagedCallConv(CallConvs = [typeof(");
+        source.Write(info.CallConv);
+        source.WriteLine(")])]");
+        source.Write("private static partial nint unsafe_");
+        source.Write(info.ImportName);
+        source.Write('(');
+        source.Write(string.Join(", ", ImportParameters(info)));
+        source.Write(");");
+        return source.ToString();
+    }
     private static string[] ImportParameters(FunctionInfo info)
     {
         List<string> parts = [];
