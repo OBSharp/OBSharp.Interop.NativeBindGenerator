@@ -2684,11 +2684,22 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     }
 
     /// <summary>
-    /// 把带参数的 <c>create</c> 函数生成为托管构造函数重载；构造函数直接接管句柄所有权。
+    /// 把带参数的 <c>create</c> 函数生成为托管构造函数重载；所有权默认由构造函数接管。
     /// </summary>
     private static string BuildHandleConstructor(FunctionInfo info)
     {
         using StringWriter writer = CreateWriter();
+        writer.WriteLine("/// <summary>");
+        writer.WriteLine($"/// 调用原生 <c>{XmlEscape(info.NativeName)}</c> 创建一个新句柄。");
+        writer.WriteLine("/// </summary>");
+        // 每个形参都要有 <param>：只标注 ownsHandle 会触发 CS1573（其余参数缺少标记）
+        foreach (ParameterInfo parameter in info.Parameters)
+        {
+            string docName = parameter.Name.StartsWith('@') ? parameter.Name[1..] : parameter.Name;
+            writer.WriteLine($"/// <param name=\"{docName}\">原生参数：<c>{XmlEscape(parameter.NativeType.Spelling.ToString())}</c>。</param>");
+        }
+
+        writer.WriteLine("/// <param name=\"ownsHandle\">是否接管所有权，默认 <c>true</c>；<c>false</c> 时释放句柄不产生原生副作用。</param>");
         writer.Write("public ");
         writer.Write(info.Host.Name);
         writer.Write('(');
@@ -2697,12 +2708,15 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         foreach (ParameterInfo parameter in info.Parameters)
             parameters.Add($"{parameter.Mapped.Type} {parameter.Name}");
 
+        // 所有权语义是对外可见的选择：默认接管（与无参 create 生成的 Create() 一致），
+        // 只想借用原生对象的调用方传 false
+        parameters.Add("bool ownsHandle = true");
         writer.Write(string.Join(", ", parameters));
-        writer.WriteLine(") : base(0, false)");
+        writer.WriteLine(") : base(0, ownsHandle)");
         writer.WriteLine("{");
         // 导入返回的已经是 MarshalUsing 构造好的句柄实例，这里只需要把它的原生值接过来。
-        // 基类构造是无损的无效句柄（ownsHandle: false），所以这里必须把所有权显式接管过来，
-        // 否则这个实例永远不会释放原生对象
+        // 基类构造的是无效句柄（handle 为 0），所有权语义已经按 ownsHandle 设好，
+        // 因此这里必须把指针显式接管过来，否则这个实例永远不会释放原生对象
         writer.Write("    var created = ");
         writer.Write(info.ImportName);
         writer.Write('(');
