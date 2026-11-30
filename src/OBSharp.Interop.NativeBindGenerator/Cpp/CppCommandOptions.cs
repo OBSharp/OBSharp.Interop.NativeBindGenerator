@@ -17,7 +17,7 @@ public sealed partial record class CppCommandOptions(
     string StringMarshallerName,
     string ReturnStringMarshallerName,
     bool FourByteBoolean,
-    string SafeHandleMarshallerName,
+
     string? NativeTypeNameAttributeName,
     Dictionary<string, string> TypeMap,
     string LibraryName,
@@ -53,7 +53,7 @@ public sealed partial record class CppCommandOptions(
             parseResult.GetRequiredValue(StringMarshallerNameOption),
             parseResult.GetRequiredValue(ReturnStringMarshallerNameOption),
             parseResult.GetValue(FourByteBooleanOption),
-            parseResult.GetRequiredValue(SafeHandleMarshallerNameOption),
+
             parseResult.GetValue(NativeTypeNameAttributeNameOption),
             parseResult.GetRequiredValue(TypeMapOption),
             parseResult.GetRequiredValue(LibraryNameOption),

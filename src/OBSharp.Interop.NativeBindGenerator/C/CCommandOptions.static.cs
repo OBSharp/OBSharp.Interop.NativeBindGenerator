@@ -54,11 +54,6 @@ public sealed partial record class CCommandOptions
         DefaultValueFactory = _ => false,
     };
 
-    public static Option<string> SafeHandleMarshallerNameOption { get; } = new("--nullable-handle-marshaller")
-    {
-        Description = "SafeHandle 使用的自定义 marshaller 类型名",
-        DefaultValueFactory = _ => "global::System.Runtime.InteropServices.Marshalling.SafeHandleMarshaller<T>",
-    };
 
     public static Option<string?> NativeTypeNameAttributeNameOption { get; } = new("--native-type-name-attribute")
     {
@@ -231,7 +226,7 @@ public sealed partial record class CCommandOptions
         yield return StringMarshallerNameOption;
         yield return ReturnStringMarshallerNameOption;
         yield return FourByteBooleanOption;
-        yield return SafeHandleMarshallerNameOption;
+
         yield return NativeTypeNameAttributeNameOption;
         yield return TypeMapOption;
         yield return LibraryNameOption;

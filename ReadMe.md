@@ -340,7 +340,7 @@ animation.StateChanged -= handler;   // 退订，断开同一次订阅建立的�
 | `--four-byte-boolean` | 关闭 | 将 `bool` 按 4 字节 `UnmanagedType.Bool` 封送；默认按 1 字节 `UnmanagedType.I1`。 |
 | `--string-marshaller` | UTF-8 封送 | 为 `const char*` 参数指定自定义 marshaller 类型名。 |
 | `--return-string-marshaller` | UTF-8 封送 | 为 `const char*` 返回值指定自定义 marshaller 类型名；借用返回的字符串应换成只复制、不释放的 marshaller。 |
-| `--nullable-handle-marshaller` | `SafeHandleMarshaller<T>` | 句柄参数使用的 marshaller 类型名。 |
+
 | `--native-type-name-attribute` | 无 | 记录原生类型名的自定义特性；为空时用注释记录原生拼写。 |
 | `--map-type` | 内置映射表 | 原生类型到托管类型的映射，可覆盖内置表。 |
 | `--quiet` | 关闭 | 不输出中文进度信息（跳过提示与生成统计），只保留错误信息。CMake 3.20 的 `execute_process` 只能按 ANSI 捕获输出，中文进度在其日志中会乱码，此时可开启本开关。 |

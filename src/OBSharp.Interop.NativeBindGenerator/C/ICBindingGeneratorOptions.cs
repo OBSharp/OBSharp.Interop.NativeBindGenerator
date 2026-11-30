@@ -34,10 +34,6 @@ public interface ICBindingGeneratorOptions
     /// </remarks>
     bool FourByteBoolean { get; }
 
-    /// <summary>
-    /// <see cref="System.Runtime.InteropServices.SafeHandle"/> 的 marshaller 名称
-    /// </summary>
-    string SafeHandleMarshallerName { get; }
 
     /// <summary>
     /// NativeTypeNameAttribute 的名称 <br/>

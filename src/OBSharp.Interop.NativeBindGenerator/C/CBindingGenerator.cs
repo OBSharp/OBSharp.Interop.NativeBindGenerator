@@ -225,7 +225,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// <c>SafeHandleMarshaller&lt;T&gt;.ManagedToUnmanagedOut</c> 处理，该 marshaller 按 <c>SafeHandle</c>
     /// 基类声明，因此导入签名必须写基类型才能被源生成器匹配（否则 SYSLIB1051）。
     /// </remarks>
-    private protected MappedType MapWrapperType(string handleName, TypeUsage usage, string spelling)
+    private protected static MappedType MapWrapperType(string handleName, TypeUsage usage, string spelling)
     {
         if (usage is TypeUsage.Field or TypeUsage.Nested)
             return new("nint", [], spelling);
@@ -239,7 +239,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             handleName,
             [$"MarshalUsing(typeof({SafeHandleMarshallerName(handleName)}))"],
             spelling,
-            ImportHandleType(handleName));
+            handleName);
     }
 
     /// <summary>
@@ -471,8 +471,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             // 句柄的创建/释放函数需要原始指针，不能被包装成 SafeHandle
             if (declaration.Definition.IsNull is false
                 || usage is TypeUsage.Nested
-                || IsHandleFunction(declaration)
-                || options.SafeHandleMarshallerName.Length is 0)
+                || IsHandleFunction(declaration))
             {
                 // 有完整定义的记录按裸指针
                 return declaration.Definition.IsNull is false
@@ -492,7 +491,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
                 handleName,
                 [$"MarshalUsing(typeof({SafeHandleMarshallerName(handleName)}))"],
                 spelling,
-                ImportHandleType(handleName));
+                handleName);
         }
 
         if (canonicalPointee.kind is CXTypeKind.CXType_Enum)
@@ -528,23 +527,16 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             ? ["MarshalAs(UnmanagedType.LPUTF8Str)"]
             : [$"MarshalUsing(typeof({marshallerName}))"];
 
-    /// <summary>
-    /// 导入声明里句柄形参的类型：泛型 marshaller（<c>&lt;T&gt;</c>）按具体句柄实例化，
-    /// 非泛型 marshaller 是按 <c>SafeHandle</c> 基类声明的，只能写基类名。
-    /// </summary>
-    private string ImportHandleType(string handleName)
-        => options.SafeHandleMarshallerName.Contains("<T>", StringComparison.Ordinal)
-            ? handleName
-            : "SafeHandle";
 
-    private string SafeHandleMarshallerName(string handleName)
-    {
-        string template = options.SafeHandleMarshallerName;
-        int index = template.IndexOf("<T>", StringComparison.Ordinal);
-        return index is < 0
-            ? template
-            : template[..index] + "<" + handleName + ">" + template[(index + "<T>".Length)..];
-    }
+    /// <summary>
+    /// 句柄形参与返回值使用的 marshaller：直接用 .NET 内置的 <c>SafeHandleMarshaller&lt;T&gt;</c>。
+    /// </summary>
+    /// <remarks>
+    /// 句柄不可为 null（空值用各句柄类型的 <c>Null</c> 实例表达），因此不再需要自定义的可空句柄
+    /// marshaller；内置的是泛型版本，形参直接写具体句柄类型即可。
+    /// </remarks>
+    private static string SafeHandleMarshallerName(string handleName)
+        => "global::System.Runtime.InteropServices.Marshalling.SafeHandleMarshaller<" + handleName + ">";
 
     /// <summary>
     /// 在 typedef 链上查找 <see cref="ICBindingGeneratorOptions.TypeMap"/> 中的名称，处理 <c>const size_t</c> 等写法。
