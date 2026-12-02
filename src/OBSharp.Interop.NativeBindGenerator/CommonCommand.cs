@@ -77,20 +77,17 @@ public abstract class CommonCommand<TOptions>
     /// <summary>
     /// 从未匹配 token 里去掉 <c>--</c> 之后的透传参数，剩下的就是拼错的选项或多余的参数。
     /// </summary>
+    /// <remarks>
+    /// <see cref="ParseResult.UnmatchedTokens"/> 按命令行顺序返回：<c>--</c> 之前未匹配的先出现，
+    /// <c>--</c> 之后的 clang 参数排在末尾。因此按「未匹配数 - 透传参数数」取前缀即可，交界位置
+    /// 之后的都算透传参数。这里按位置划分而不是比较值，所以透传参数恰好与前面的未匹配 token
+    /// 同值也不会误判。
+    /// </remarks>
     private static string[] ExtractUnknownTokens(ParseResult parseResult, string[] passthroughArguments)
     {
         IReadOnlyList<string> unmatched = parseResult.UnmatchedTokens;
-        if (passthroughArguments.Length is 0)
-            return [.. unmatched];
-
-        if (unmatched.Count <= passthroughArguments.Length)
-            return [];
-
-        string[] tail = [.. unmatched.Skip(unmatched.Count - passthroughArguments.Length)];
-        if (!tail.SequenceEqual(passthroughArguments, StringComparer.Ordinal))
-            return [.. unmatched];
-
-        return [.. unmatched.Take(unmatched.Count - passthroughArguments.Length)];
+        int unknownCount = unmatched.Count - passthroughArguments.Length;
+        return unknownCount <= 0 ? [] : [.. unmatched.Take(unknownCount)];
     }
 
 

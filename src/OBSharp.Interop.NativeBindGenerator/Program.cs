@@ -67,7 +67,11 @@ static string[] FindUnknownOptions(string[] arguments, IReadOnlyList<Command> co
         if (!token.StartsWith("--", StringComparison.Ordinal))
             continue;
 
-        if (!knownOptions.Contains(token))
+        // 支持 --选项=值 与 --选项:值 两种一次赋值写法：只取第一个分隔符之前的选项名参与比对，
+        // 值里的 = 或 : 不参与判定。
+        int separator = token.IndexOfAny(['=', ':']);
+        string name = separator < 0 ? token : token[..separator];
+        if (!knownOptions.Contains(name))
             unknown.Add(token);
     }
 
