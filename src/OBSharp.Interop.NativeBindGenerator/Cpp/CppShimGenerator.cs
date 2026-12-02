@@ -143,7 +143,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
 
         // 系统头/编译器内建头里的类型不是框架接口：把 `union wait`（sys/wait.h）、
         // `__tile1024i_str`（clang 内建头）当成可构造句柄会生成编译不过的 new/delete
-        if (IsSystemHeaderDeclaration(declaration) || IsReservedTypeName(declaration))
+        if (IsSystemHeaderType(declaration) || IsReservedTypeName(declaration))
             return;
 
         if (IsAccessible(declaration) is false)
@@ -399,6 +399,12 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         ShimTypeInfo? known = TypeByKey.GetValueOrDefault(KeyOf(declaration));
         if (known is not null)
             return known.HandleName;
+
+        // 系统 SDK 里的记录属于平台 ABI，不是本库的接口：句柄位一律降级为 void*，
+        // 托管侧因此落到 nint。用 Qt 自己前置声明的名字（cpp_shim_HBITMAP__ 等）
+        // 只会生成一个「可 new」的伪句柄，而 new 出来的对象没有任何原生语义
+        if (IsSystemHeaderType(declaration))
+            return null;
 
         // 对调用方不可见的类型（private/protected 的嵌套类、enum、辅助声明）不能出现在 C 侧：
         // 即使只是拿它的指针，C 端也会因为命名空间可见性报 C2248（QLibrary::LoadStatusTag 就是这样）
@@ -1066,14 +1072,20 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// 声明是否位于编译器/系统 SDK 的头文件（非用户/框架头）。
     /// </summary>
     /// <remarks>
-    /// 判据用路径特征而非文件名清单：<c>VC\Tools\MSVC\...\include</c>、<c>include/msvc</c>、
-    /// <c>/usr/include</c>、<c>/usr/lib/&lt;triple&gt;/include</c>、<c>Windows Kits</c> 等。
+    /// 首选 libclang 的系统头标记（<see cref="CXCursor"/>.<c>Location.IsInSystemHeader</c>），
+    /// 它直接对应 <c>-isystem</c>；路径特征只作兜底，覆盖 <c>VC\Tools\MSVC\...\include</c>、
+    /// <c>include/msvc</c>、<c>/usr/include</c>、<c>/usr/lib/&lt;triple&gt;/include</c>、<c>Windows Kits</c> 等。
     /// 只要声明来自这些根，就不把它的自由函数当作可绑定接口。
     /// 框架头优先：Linux 发行版的 Qt 装在 <c>/usr/include/&lt;triple&gt;/qt6</c>，
     /// 会被路径特征误判成系统头，必须先用框架头公共根排除。
     /// </remarks>
     private bool IsSystemHeaderDeclaration(CXCursor declaration)
     {
+        // libclang 记录的是「声明进入翻译单元时是否被标为系统头」，也就是 -isystem 的语义，
+        // 与下面的路径特征互为兜底：SDK 可以装在任意目录，语义不会随安装位置变化
+        if (declaration.Location.IsInSystemHeader)
+            return true;
+
         declaration.Location.GetExpansionLocation(out CXFile file, out _, out _, out _);
         string path = file.Name.ToString().Replace('\\', '/');
         if (path.Length is 0)
@@ -1092,6 +1104,32 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// 类型是否属于编译器/系统 SDK（即以 <c>-isystem</c> 传入的头文件）。
+    /// </summary>
+    /// <remarks>
+    /// 只判声明本身不够：Qt 会在自己的公共头里**前置声明**平台类型，真正的定义在系统 SDK 里。
+    /// <c>qwindowdefs_win.h</c> 的 <c>struct HBITMAP__</c> / <c>struct HWND__</c>、
+    /// <c>qprocess.h</c> 的 <c>struct _PROCESS_INFORMATION</c> 都是这种形态，外加 <c>Q_DECLARE_HANDLE</c>
+    /// 展开后位置落在框架头，声明级判据会把它们误当成框架类型。
+    /// 于是生成器为它们产出 `_new`/`_finalize`：<c>new HBITMAP__()</c> 分配的只是 SDK 里那个
+    /// <c>int unused</c> 的空壳，托管侧却得到一个可 <c>Create()</c> 的句柄类——该类型根本不是
+    /// 可持有的原生对象。因此有定义时以定义所在文件为准，没有定义（真正的不透明句柄）才看声明。
+    /// </remarks>
+    private bool IsSystemHeaderType(CXCursor declaration)
+    {
+        if (IsSystemHeaderDeclaration(declaration))
+            return true;
+
+        CXCursor definition = declaration.Definition;
+        if (definition.IsNull)
+            return false;
+
+        // 没有定义时 libclang 把声明自身返回，两次判定落到同一文件，结果与上面一致；
+        // 只有前置声明的类型是合法的不透明句柄（OBS 的绑定依赖这一形态），不能一概拒绝
+        return IsSystemHeaderDeclaration(definition);
     }
 
     /// <summary>
