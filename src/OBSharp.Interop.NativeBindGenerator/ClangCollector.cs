@@ -213,20 +213,20 @@ public closed class ClangCollector
     internal IReadOnlyList<FileInfo>? SourceFiles { get; init; }
 
     /// <summary>
-    /// 把系统头（<c>-isystem</c>）里的声明当成别的库：此时不收集它们的导出函数。
+    /// 把系统头（<c>-isystem</c>）里的声明当成外部库：此时不收集它们的导出函数。
     /// </summary>
     /// <remarks>
     /// 同一个翻译单元里有两个库时，调用方把不属于本库的头文件目录用 <c>-isystem</c> 传入，
-    /// 那些库的导出就不再进入本趟产物；类型的处理见 <c>CBindingGenerator</c> 的导入逻辑。
+    /// 外部库的导出就不再进入本趟产物；类型的处理见 <c>CBindingGenerator</c> 的外部库引用逻辑。
     /// 默认关闭，普通用途下系统头里本来就没有本库的声明。
     /// </remarks>
-    internal bool ImportSystemHeaders { get; init; }
+    internal bool ExcludeSystemHeaders { get; init; }
 
     /// <summary>
-    /// 声明是否属于本库：开启 <see cref="ImportSystemHeaders"/> 后，系统头里的声明不算。
+    /// 声明是否属于本库：开启 <see cref="ExcludeSystemHeaders"/> 后，系统头里的声明不算。
     /// </summary>
     private bool IsOwnedDeclaration(CXCursor cursor)
-        => !ImportSystemHeaders || !cursor.Location.IsInSystemHeader;
+        => !ExcludeSystemHeaders || !cursor.Location.IsInSystemHeader;
 
     /// <summary>
     /// 声明是否来自 <see cref="SourceFiles"/>。
@@ -281,7 +281,7 @@ public closed class ClangCollector
         {
             // 只收集真正带导出标记的声明：__declspec(dllexport) 与 __attribute__((visibility("default")))。
             // 没有导出标记的函数不会进入 DLL 导出表，若为它生成绑定，运行时必然抛 EntryPointNotFoundException。
-            // 开启 ImportSystemHeaders 时，系统头里的导出属于别的库，同样不收集。
+            // 开启 ExcludeSystemHeaders 时，系统头里的导出属于外部库，同样不收集。
             // 这里不按符号名前缀过滤：Qt 的 qt_shim_disconnect 这类导出并不带类前缀，
             // 而 shim 头文件里唯一带导出标记的声明就是它自己写出来的那些。
             if (cursor.kind is CXCursorKind.CXCursor_DLLExport)

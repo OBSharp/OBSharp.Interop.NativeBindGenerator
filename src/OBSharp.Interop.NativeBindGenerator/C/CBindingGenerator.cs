@@ -31,24 +31,24 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         .Distinct(StringComparer.Ordinal)];
 
     /// <summary>
-    /// 计算导入类型名时使用的前缀集合；<see cref="ICBindingGeneratorOptions.ImportTrimPrefixes"/> 为空时沿用本趟的。
+    /// 计算外部库类型名时使用的前缀集合；<see cref="ICBindingGeneratorOptions.ExternalTrimPrefixes"/> 为空时沿用本趟的。
     /// </summary>
     /// <remarks>
-    /// 两趟的前缀通常不同（libobs 趟剥 <c>Obs</c>、前端趟剥 <c>ObsFrontend</c>），而导入的类型必须沿用
+    /// 两趟的前缀通常不同（libobs 趟剥 <c>Obs</c>、前端趟剥 <c>ObsFrontend</c>），而外部库的类型必须沿用
     /// <b>另一趟</b>的名字，所以这里单独维护一份，不能复用 <see cref="_trimPrefixes"/>。
     /// </remarks>
-    private readonly string[] _importTrimPrefixes = [.. (options.ImportTrimPrefixes.Count is 0
+    private readonly string[] _externalTrimPrefixes = [.. (options.ExternalTrimPrefixes.Count is 0
             ? options.TrimPrefixes
-            : options.ImportTrimPrefixes)
+            : options.ExternalTrimPrefixes)
         .Where(prefix => prefix.Length is not 0)
         .Select(TrimPrefixKey)
         .Where(prefix => prefix.Length is not 0)
         .Distinct(StringComparer.Ordinal)];
 
     /// <summary>
-    /// 系统头里已由另一趟生成、本趟只引用的类型：原生声明游标哈希 → 托管类型名。
+    /// 外部库里已由另一趟生成、本趟只引用的类型：原生声明游标哈希 → 托管类型名。
     /// </summary>
-    private readonly Dictionary<uint, string> _importedTypes = [];
+    private readonly Dictionary<uint, string> _externalTypes = [];
 
     private readonly Dictionary<uint, TypeState> _typeStates = [];
     private readonly Dictionary<uint, HostKind> _hostKinds = [];
@@ -660,29 +660,29 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     }
 
     /// <summary>
-    /// 声明位于系统头时，按另一趟已经生成的托管名引用它；不属于系统头或未开启导入时返回 <c>null</c>。
+    /// 声明位于系统头时，按另一趟已经生成的托管名引用它；不属于系统头或未开启外部库排除时返回 <c>null</c>。
     /// </summary>
     /// <remarks>
-    /// 只分配名字、不写类型文件：调用方用 <c>-isystem</c> 划出的头文件属于别的库，
+    /// 只分配名字、不写类型文件：调用方用 <c>-isystem</c> 划出的头文件属于外部库，
     /// 那些类型由另一趟生成在本命名空间之外，本趟的产物靠 C# 外层命名空间解析找到它们。
-    /// 名字仍占用 <see cref="_usedTypeNames"/>，因此本趟自己的类型不会与导入的名字撞车。
+    /// 名字仍占用 <see cref="_usedTypeNames"/>，因此本趟自己的类型不会与外部库的名字撞车。
     /// </remarks>
     private string? TryImportType(CXCursor declaration, string conflictSuffix)
     {
-        if (!options.ImportSystemHeaders)
+        if (!options.ExcludeSystemHeaders)
             return null;
 
         uint key = KeyOf(declaration);
-        if (_importedTypes.TryGetValue(key, out string? existing))
+        if (_externalTypes.TryGetValue(key, out string? existing))
             return existing;
 
         if (!declaration.Location.IsInSystemHeader)
             return null;
 
         string name = AllocateManagedTypeName(
-            EscapeIdentifier(TrimImportPrefix(NativeTypeName(declaration)).Pascalize()),
+            EscapeIdentifier(TrimExternalPrefix(NativeTypeName(declaration)).Pascalize()),
             conflictSuffix);
-        _importedTypes[key] = name;
+        _externalTypes[key] = name;
         return name;
     }
 
@@ -806,13 +806,13 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         string prefix = CommonEnumeratorPrefix(declaration);
 
         // 系统头里的匿名枚举同样只引用不生成；名字仍按「公共前缀」规则算，与另一趟一致
-        if (options.ImportSystemHeaders && declaration.Location.IsInSystemHeader)
+        if (options.ExcludeSystemHeaders && declaration.Location.IsInSystemHeader)
         {
-            string importedName = prefix.Length is 0
-                ? EscapeIdentifier(TrimImportPrefix(NativeTypeName(declaration)).Pascalize())
-                : EscapeIdentifier(PascalCaseName(TrimImportPrefix(prefix)));
-            _importedTypes[key] = AllocateManagedTypeName(importedName, prefix.Length is 0 ? "Type" : "Enum");
-            return _importedTypes[key];
+            string externalName = prefix.Length is 0
+                ? EscapeIdentifier(TrimExternalPrefix(NativeTypeName(declaration)).Pascalize())
+                : EscapeIdentifier(PascalCaseName(TrimExternalPrefix(prefix)));
+            _externalTypes[key] = AllocateManagedTypeName(externalName, prefix.Length is 0 ? "Type" : "Enum");
+            return _externalTypes[key];
         }
 
         TypeState state = new(prefix.Length is 0
@@ -933,14 +933,14 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         => StripPrefixes(name, _trimPrefixes);
 
     /// <summary>
-    /// 按 <see cref="ICBindingGeneratorOptions.ImportTrimPrefixes"/> 剥掉原生前缀，用于系统头里的导入类型。
+    /// 按 <see cref="ICBindingGeneratorOptions.ExternalTrimPrefixes"/> 剥掉原生前缀，用于系统头里的外部库类型。
     /// </summary>
     /// <remarks>
-    /// 与 <see cref="TrimPrefix"/> 规则相同，只是前缀集合换成另一趟的：导入的类型必须与另一趟同名，
+    /// 与 <see cref="TrimPrefix"/> 规则相同，只是前缀集合换成另一趟的：外部库的类型必须与另一趟同名，
     /// 否则外层命名空间解析不到（例如前端趟按 <c>ObsFrontend</c> 剥完会得到 <c>ObsScene</c>）。
     /// </remarks>
-    private string TrimImportPrefix(string name)
-        => StripPrefixes(name, _importTrimPrefixes);
+    private string TrimExternalPrefix(string name)
+        => StripPrefixes(name, _externalTrimPrefixes);
 
     /// <summary>
     /// 按给定的前缀集合逐个剥掉原生前缀，返回剩余部分。
@@ -1154,8 +1154,8 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         writer.WriteLine("/// </summary>");
         writer.Write("public unsafe partial class ");
         writer.Write(name);
-        // 基类型可由 --safe-handle-name 指定（例如套一层自有基类）；默认就是 .NET 的内置 SafeHandle
-        writer.Write(" : " + options.SafeHandleName);
+        // 基类型可由 --safe-handle-base-type 指定（例如套一层自有基类）；默认就是 .NET 的内置 SafeHandle
+        writer.Write(" : " + options.SafeHandleBaseType);
         writer.WriteLine();
         writer.WriteLine("{");
         writer.WriteLine("    public override bool IsInvalid => handle is 0;");
@@ -3112,14 +3112,14 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     private void WriteOutputs(int functionCount)
     {
         string header = Header();
-        CleanOutputDirectory(options.TypeDefineOutput);
+        CleanOutputDirectory(options.TypeDefinitionOutput);
         CleanOutputDirectory(options.NativeMethodOutput);
         CleanOutputDirectory(options.ConstantOutput);
         _wrap!.CleanOutput();
 
         // 阶段 1：类型定义
         foreach ((string name, string source) in _typeSources.OrderBy(entry => entry.Key, StringComparer.Ordinal))
-            WriteFile(options.TypeDefineOutput, name + ".g.d.cs", header + Normalize(source) + "\r\n");
+            WriteFile(options.TypeDefinitionOutput, name + ".g.d.cs", header + Normalize(source) + "\r\n");
 
         // 阶段 2 写导入，阶段 3 交由 CSharpWrapGenerator 写托管封装，常量另起文件
         foreach (HostInfo host in EnumerateHosts())

@@ -49,7 +49,7 @@ public interface ICppShimGeneratorOptions
     /// <remarks>
     /// 生成器自己写这份清单，C# 绑定生成器再读它来给出每个函数的 <c>LibraryImport</c> 库名。
     /// </remarks>
-    string LibraryManifestFileName { get; }
+    string LibraryManifestOutputName { get; }
 
     /// <summary>
     /// PCH 与实现文件 preamble 里的 <c>#include</c> 是否改写成相对 native 产物目录的形式。
@@ -70,6 +70,6 @@ public static class CppShimGeneratorOptionsExtensions
         /// 符号归属清单的完整路径，供 C# 绑定生成器读取。
         /// </summary>
         public FileInfo ResolveLibraryManifest()
-            => new(Path.Combine(options.NativeOutput.FullName, options.LibraryManifestFileName));
+            => new(Path.Combine(options.NativeOutput.FullName, options.LibraryManifestOutputName));
     }
 }

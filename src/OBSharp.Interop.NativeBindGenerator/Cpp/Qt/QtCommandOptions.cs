@@ -1,5 +1,8 @@
 using System.CommandLine;
 
+using static OBSharp.Interop.NativeBindGenerator.C.CCommandOptions;
+using static OBSharp.Interop.NativeBindGenerator.Cpp.CppCommandOptions;
+
 namespace OBSharp.Interop.NativeBindGenerator.Cpp.Qt;
 
 /// <summary>
@@ -14,13 +17,13 @@ public sealed partial record class QtCommandOptions(
     string StringMarshallerName,
     string ReturnStringMarshallerName,
     bool FourByteBoolean,
-    string SafeHandleName,
+    string SafeHandleBaseType,
 
     string? NativeTypeNameAttributeName,
     Dictionary<string, string> TypeMap,
     string LibraryName,
     FileInfo? LibraryManifest,
-    DirectoryInfo TypeDefineOutput,
+    DirectoryInfo TypeDefinitionOutput,
     DirectoryInfo NativeMethodOutput,
     DirectoryInfo ManagedMethodOutput,
     DirectoryInfo ConstantOutput,
@@ -38,7 +41,7 @@ public sealed partial record class QtCommandOptions(
     int MaxExportsPerSource,
     bool WriteMarshaller,
     bool RelativeIncludes,
-    string LibraryManifestFileName,
+    string LibraryManifestOutputName,
     string ConnectionTypeName,
     string DisconnectFunctionName,
     bool UseDeleteLater
@@ -54,13 +57,13 @@ public sealed partial record class QtCommandOptions(
             parseResult.GetRequiredValue(StringMarshallerNameOption),
             parseResult.GetRequiredValue(ReturnStringMarshallerNameOption),
             parseResult.GetValue(FourByteBooleanOption),
-            parseResult.GetRequiredValue(SafeHandleNameOption),
+            parseResult.GetRequiredValue(SafeHandleBaseTypeOption),
 
             parseResult.GetValue(NativeTypeNameAttributeNameOption),
             parseResult.GetRequiredValue(TypeMapOption),
             parseResult.GetRequiredValue(LibraryNameOption),
             parseResult.GetValue(LibraryManifestOption),
-            parseResult.GetRequiredValue(TypeDefineOutputOption),
+            parseResult.GetRequiredValue(TypeDefinitionOutputOption),
             parseResult.GetRequiredValue(NativeMethodOutputOption),
             parseResult.GetRequiredValue(ManagedMethodOutputOption),
             parseResult.GetRequiredValue(ConstantOutputOption),
@@ -78,7 +81,7 @@ public sealed partial record class QtCommandOptions(
             parseResult.GetValue(MaxExportsPerSourceOption),
             parseResult.GetValue(WriteMarshallerOption),
             parseResult.GetValue(RelativeIncludesOption),
-            parseResult.GetRequiredValue(LibraryManifestFileNameOption),
+            parseResult.GetRequiredValue(LibraryManifestOutputNameOption),
             parseResult.GetRequiredValue(ConnectionTypeNameOption),
             parseResult.GetRequiredValue(DisconnectFunctionNameOption),
             parseResult.GetValue(UseDeleteLaterOption)

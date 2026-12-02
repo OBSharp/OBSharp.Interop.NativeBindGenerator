@@ -14,7 +14,7 @@ public sealed class QtCommand : CppBaseCommand<QtCommandOptions, QTShimGenerator
 {
     protected override string Name => "qt";
 
-    protected override string? Description => "为 Qt 类生成 C 导出层与 C# 绑定（信号、QString、QObject 生命周期）";
+    protected override string? Description => "为 Qt 类生成 C 导出层与 C# 绑定，并处理信号连接、QString 借用与 QObject 生命周期。";
 
     protected override QTShimGenerator CreateGenerator(QtCommandOptions options, string[] passthroughArguments)
         => new(options, passthroughArguments)

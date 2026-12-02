@@ -38,11 +38,10 @@ public interface ICBindingGeneratorOptions
     /// 句柄类派生自哪个基类型，默认 .NET 内置的 <see cref="System.Runtime.InteropServices.SafeHandle"/>。
     /// </summary>
     /// <remarks>
-    /// 想给句柄套一层自有基类时改它（例如统一实现断开 / 释放语义）。生成器只把句柄声明成
-    /// <c>partial class Xxx : &lt;该类型&gt;</c>，其余成员（<c>IsInvalid</c>、<c>ReleaseHandle</c>、
-    /// <c>Null</c> 等）仍按 SafeHandle 的约定生成，因此该类型必须派生自 <c>SafeHandle</c>。
+    /// 生成器只把句柄声明成 <c>partial class Xxx : &lt;该类型&gt;</c>，其余成员（<c>IsInvalid</c>、
+    /// <c>ReleaseHandle</c>、<c>Null</c> 等）仍按 SafeHandle 的约定生成，因此该类型必须派生自 <c>SafeHandle</c>。
     /// </remarks>
-    string SafeHandleName => "global::System.Runtime.InteropServices.SafeHandle";
+    string SafeHandleBaseType => "global::System.Runtime.InteropServices.SafeHandle";
 
 
     /// <summary>
@@ -82,7 +81,7 @@ public interface ICBindingGeneratorOptions
     /// <summary>
     /// 输出 C# 类型定义的目录（阶段 1）
     /// </summary>
-    DirectoryInfo TypeDefineOutput { get; }
+    DirectoryInfo TypeDefinitionOutput { get; }
 
     /// <summary>
     /// 输出本机方法绑定的目录（阶段 2）
@@ -145,7 +144,7 @@ public interface ICBindingGeneratorOptions
     bool Quiet { get; }
 
     /// <summary>
-    /// 把系统头（<c>-isystem</c>）里的声明当成<b>别的库</b>：不收集其中的导出函数，
+    /// 把系统头（<c>-isystem</c>）里的声明当成<b>外部库</b>：不收集其中的导出函数，
     /// 其中的类型只按已有托管名引用、不生成定义。
     /// </summary>
     /// <remarks>
@@ -153,18 +152,18 @@ public interface ICBindingGeneratorOptions
     /// 那些库声称的导出与类型就不再进入本趟产物。类型不生成定义是为了让前端产物里的引用
     /// 经外层命名空间解析到另一趟的同名类型（例如 <c>OBSharp.Interop.OBS.Frontend</c> 里的
     /// <c>Source</c> 解析到 <c>OBSharp.Interop.OBS.Source</c>），因此另一趟必须已经生成过这些类型，
-    /// 且命名规则一致（见 <see cref="ImportTrimPrefixes"/>）。
+    /// 且命名规则一致（见 <see cref="ExternalTrimPrefixes"/>）。
     /// 默认关闭：只解析一份头文件时，系统头里的声明本来就与本库无关。
     /// </remarks>
-    bool ImportSystemHeaders => false;
+    bool ExcludeSystemHeaders => false;
 
     /// <summary>
-    /// 计算<b>导入类型名</b>时要剥掉的原生前缀，通常等于另一趟的 <see cref="TrimPrefixes"/>。
+    /// 计算<b>外部库类型名</b>时要剥掉的原生前缀，通常等于另一趟的 <see cref="TrimPrefixes"/>。
     /// </summary>
     /// <remarks>
     /// 两趟的前缀往往不同（例如 libobs 趟剥 <c>Obs</c>、前端趟剥 <c>ObsFrontend</c>），
-    /// 而导入的类型必须沿用<b>另一趟</b>的名字，否则外层命名空间解析不到。
+    /// 而外部库的类型必须沿用<b>另一趟</b>的名字，否则外层命名空间解析不到。
     /// 为空表示沿用 <see cref="TrimPrefixes"/>。
     /// </remarks>
-    IReadOnlyList<string> ImportTrimPrefixes => [];
+    IReadOnlyList<string> ExternalTrimPrefixes => [];
 }

@@ -1,6 +1,7 @@
 using System.CommandLine;
 
 using OBSharp.Interop.NativeBindGenerator.C;
+using static OBSharp.Interop.NativeBindGenerator.C.CCommandOptions;
 
 namespace OBSharp.Interop.NativeBindGenerator.Cpp;
 
@@ -17,13 +18,13 @@ public sealed partial record class CppCommandOptions(
     string StringMarshallerName,
     string ReturnStringMarshallerName,
     bool FourByteBoolean,
-    string SafeHandleName,
+    string SafeHandleBaseType,
 
     string? NativeTypeNameAttributeName,
     Dictionary<string, string> TypeMap,
     string LibraryName,
     FileInfo? LibraryManifest,
-    DirectoryInfo TypeDefineOutput,
+    DirectoryInfo TypeDefinitionOutput,
     DirectoryInfo NativeMethodOutput,
     DirectoryInfo ManagedMethodOutput,
     DirectoryInfo ConstantOutput,
@@ -41,7 +42,7 @@ public sealed partial record class CppCommandOptions(
     int MaxExportsPerSource,
     bool WriteMarshaller,
     bool RelativeIncludes,
-    string LibraryManifestFileName
+    string LibraryManifestOutputName
 ) : ICommandOptions<CppCommandOptions>, ICBindingGeneratorOptions, ICppShimGeneratorOptions, IHeaderOptions
 {
     public static CppCommandOptions ParseOptions(ParseResult parseResult)
@@ -54,13 +55,13 @@ public sealed partial record class CppCommandOptions(
             parseResult.GetRequiredValue(StringMarshallerNameOption),
             parseResult.GetRequiredValue(ReturnStringMarshallerNameOption),
             parseResult.GetValue(FourByteBooleanOption),
-            parseResult.GetRequiredValue(SafeHandleNameOption),
+            parseResult.GetRequiredValue(SafeHandleBaseTypeOption),
 
             parseResult.GetValue(NativeTypeNameAttributeNameOption),
             parseResult.GetRequiredValue(TypeMapOption),
             parseResult.GetRequiredValue(LibraryNameOption),
             parseResult.GetValue(LibraryManifestOption),
-            parseResult.GetRequiredValue(TypeDefineOutputOption),
+            parseResult.GetRequiredValue(TypeDefinitionOutputOption),
             parseResult.GetRequiredValue(NativeMethodOutputOption),
             parseResult.GetRequiredValue(ManagedMethodOutputOption),
             parseResult.GetRequiredValue(ConstantOutputOption),
@@ -78,7 +79,7 @@ public sealed partial record class CppCommandOptions(
             parseResult.GetValue(MaxExportsPerSourceOption),
             parseResult.GetValue(WriteMarshallerOption),
             parseResult.GetValue(RelativeIncludesOption),
-            parseResult.GetRequiredValue(LibraryManifestFileNameOption)
+            parseResult.GetRequiredValue(LibraryManifestOutputNameOption)
         );
     }
 }

@@ -74,7 +74,7 @@ NativeBindGenerator c `
   --header native_api.h `
   --namespace MyApp.Interop `
   --library-name mynative `
-  --type-define-output generated/types `
+  --type-definition-output generated/types `
   --native-method-output generated/imports `
   --managed-method-output generated/wrap `
   --constant-output generated/constants `
@@ -112,17 +112,17 @@ NativeBindGenerator c `
   --header frontend/api/obs-frontend-api.h `
   --namespace MyApp.OBS.Frontend `
   --trim-prefix ObsFrontend `
-  --import-system-headers `
-  --import-trim-prefix Obs `
+  --exclude-system-headers `
+  --external-trim-prefix Obs `
   --library-name obs-frontend-api ...
   -- -x c -I include -isystem libobs
 ```
 
-开启 `--import-system-headers` 后，来自系统头的声明不再当作本库：
+开启 `--exclude-system-headers` 后，来自系统头的声明不再当作本库：
 
 - **导出函数不收集**：第二趟只得到 `obs-frontend-api` 自己的 99 个符号，`libobs` 的 1450 个不会被误绑进前端命名空间。
 - **类型只引用、不生成定义**：第二趟产物里不会出现 `Source`、`Scene`、`Darray` 这些类型的第二份定义，引用写成 `Source` 这样的简单名字，靠 C# 的外层命名空间解析到 `MyApp.OBS.Source`。
-- **导入的类型名用 `--import-trim-prefix` 计算**：两趟前缀往往不同（这里是 `Obs` 与 `ObsFrontend`），导入必须沿用另一趟的名字，否则会变成 `ObsScene` 而解析不到。
+- **外部库的类型名用 `--external-trim-prefix` 计算**：两趟前缀往往不同（这里是 `Obs` 与 `ObsFrontend`），引用外部库时必须沿用另一趟的名字，否则会变成 `ObsScene` 而解析不到。
 
 因此不需要「中和 `EXPORT` 的头文件副本」，也不需要比较两趟产物去重。注意第二趟依赖第一趟已经生成过被引用到的类型：如果某个类型只在第二趟出现，它会被当成导入类型引用出去，从而指向一个并不存在的类型。反过来，第一趟不要开这个开关（`-I` 传入的头文件本来就不算系统头，开着也不影响）。
 
@@ -135,7 +135,7 @@ NativeBindGenerator cpp `
   --library-name mynative `
   --native-output generated/native `
   --native-name widget_shim `
-  --type-define-output generated/types `
+  --type-definition-output generated/types `
   --native-method-output generated/imports `
   --managed-method-output generated/wrap `
   --constant-output generated/constants `
@@ -252,13 +252,13 @@ NativeBindGenerator c `
   --header all_exports.h `
   --library-name default_lib `
   --library-manifest symbols.txt `
-  --type-define-output generated/types `
+  --type-definition-output generated/types `
   --native-method-output generated/imports `
   --managed-method-output generated/wrap `
   --constant-output generated/constants
 ```
 
-`--library-manifest` 适用于 `c`、`cpp`、`qt` 三个子命令；`cpp`/`qt` 给出该选项时以它为准，未给出时使用按 `--library-manifest-file-name` 计算出的自带清单。
+`--library-manifest` 适用于 `c`、`cpp`、`qt` 三个子命令；`cpp`/`qt` 给出该选项时以它为准，未给出时使用按 `--library-manifest-output-name` 计算出的自带清单。
 
 ### Qt 支持
 
@@ -326,25 +326,27 @@ animation.StateChanged -= handler;   // 退订，断开同一次订阅建立的�
 | `--namespace`、`-n` | `OBSharp.Interop.Generated` | 生成的 C# 命名空间。 |
 | `--library-name`、`-l` | `native` | `LibraryImport` 使用的原生库名。 |
 | `--library-manifest` | 无 | 导出符号到共享库名的映射清单；给出后每个函数按清单指向真正包含它的库。 |
-| `--type-define-output` | `Generated/type_define` | 阶段 1 类型定义的输出目录。 |
+| `--type-definition-output` | `Generated/type_define` | 阶段 1 类型定义的输出目录。 |
 | `--native-method-output` | `Generated/native_method` | 阶段 2 原生导入声明的输出目录。 |
 | `--managed-method-output` | `Generated/managed_method` | 阶段 3 托管封装的输出目录。 |
 | `--constant-output` | `Generated/constant` | 阶段 4 常量的输出目录。 |
 | `--native-method-accessibility` | `private` | 阶段 2 导入方法的访问修饰符；默认为 `private`，使同类型内的封装可直接调用。 |
 | `--default-native-methods-class-name` | `NativeMethods` | 匹配不到宿主类型的函数与封装归入的类名。 |
 | `--trim-prefix` | 无 | 生成**托管标识符**时要剥掉的原生前缀（例如 `obs`），可重复指定。只影响类型、枚举项、函数与字段的托管名；原生符号名、`EntryPoint`、库名与注释里的原生拼写保持不变。匹配忽略大小写与下划线，`obs`、`obs_` 等价。剥完为空（整个名字就是前缀）或剥完以数字开头（`obs123` → `123`）时**不剥这条前缀**，保留原名，避免产出 `_123` 这类看不出出处的标识符。 |
-| `--import-system-headers` | 关闭 | 把 `-isystem` 传入的头文件当成**别的库**：其中的导出函数不收集，其中的类型只引用、不生成定义（见下面的[一个翻译单元里的多个库](#一个翻译单元里的多个库)）。 |
-| `--import-trim-prefix` | 沿用 `--trim-prefix` | 计算**导入类型名**时要剥掉的原生前缀，通常填另一趟的 `--trim-prefix`。两趟前缀不同时必须显式给出，否则导入的名字与另一趟不一致，外层命名空间解析不到。 |
+| `--exclude-system-headers` | 关闭 | 把 `-isystem` 传入的头文件视为**外部库**：其中的导出函数不收集，其中的类型只引用、不生成定义（见下面的[一个翻译单元里的多个库](#一个翻译单元里的多个库)）。 |
+| `--external-trim-prefix` | 沿用 `--trim-prefix` | 引用**外部库类型**时要剥掉的原生前缀，通常填另一趟的 `--trim-prefix`。两趟前缀不同时必须显式给出，否则外部库类型名与另一趟不一致，外层命名空间解析不到。 |
 | `--keywords` | C# 关键字列表 | 生成标识符时用于避让的关键字集合，可覆盖。 |
 | `--methods-per-file` | `128` | 每个托管方法文件最多包含的方法或属性数量。 |
 | `--four-byte-boolean` | 关闭 | 将 `bool` 按 4 字节 `UnmanagedType.Bool` 封送；默认按 1 字节 `UnmanagedType.I1`。 |
-| `--safe-handle-name` | `global::System.Runtime.InteropServices.SafeHandle` | 句柄类的基类型名；想给句柄套一层自有基类（例如统一实现断开/释放语义）时改它。该类型必须派生自 `SafeHandle`，其余成员仍按 SafeHandle 的约定生成。 |
+| `--safe-handle-base-type` | `global::System.Runtime.InteropServices.SafeHandle` | 生成的句柄类所派生的基类型。可给句柄套一层自有基类（例如统一实现断开/释放语义）；该类型必须派生自 `SafeHandle`，其余成员仍按 SafeHandle 的约定生成。 |
 | `--string-marshaller` | UTF-8 封送 | 为 `const char*` 参数指定自定义 marshaller 类型名。 |
 | `--return-string-marshaller` | UTF-8 封送 | 为 `const char*` 返回值指定自定义 marshaller 类型名；借用返回的字符串应换成只复制、不释放的 marshaller。 |
 
 | `--native-type-name-attribute` | 无 | 记录原生类型名的自定义特性；为空时用注释记录原生拼写。 |
-| `--map-type` | 内置映射表 | 原生类型到托管类型的映射，可覆盖内置表。 |
+| `--map-type` | 内置映射表 | 原生类型到托管类型的映射，格式为 `原生类型=托管类型`；可重复指定，指定的项覆盖内置映射，其余内置项保持不变。 |
 | `--quiet` | 关闭 | 不输出中文进度信息（跳过提示与生成统计），只保留错误信息。CMake 3.20 的 `execute_process` 只能按 ANSI 捕获输出，中文进度在其日志中会乱码，此时可开启本开关。 |
+
+`--map-type` 的取值形如 `原生类型=托管类型`，可以重复指定，例如 `--map-type "int=System.Int64" --map-type "size_t=System.UInt64"`。指定的项覆盖内置映射，未指定的内置项保持不变。
 
 ### native shim 选项（仅 `cpp` 与 `qt`）
 
@@ -357,7 +359,7 @@ animation.StateChanged -= handler;   // 退订，断开同一次订阅建立的�
 | `--max-exports-per-source` | `4096` | 每个实现文件的最大导出数，用于把单个 `.cpp` 控制在不影响编译耗时的规模。 |
 | `--write-marshaller` | 开启 | 是否写出转换头文件；同一项目分批生成时置为关闭以避免重复。 |
 | `--relative-includes` | 关闭 | 把 `<native-name>.pch.h` 里的 `#include` 改写为相对 `--native-output` 的路径，便于 ccache/sccache 跨机器复用。默认关闭时写绝对路径。 |
-| `--library-manifest-file-name` | `cpp_shim_libraries.txt` | 导出符号到所属库名的映射清单文件名，写在 `--native-output` 目录下。 |
+| `--library-manifest-output-name` | `cpp_shim_libraries.txt` | 导出符号到所属库名的映射清单文件名，写入 `--native-output` 目录。 |
 
 ### Qt 独有选项（仅 `qt`）
 

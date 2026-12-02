@@ -13,7 +13,7 @@ public sealed class CppCommand : CppBaseCommand<CppCommandOptions, CppShimGenera
 {
     protected override string Name => "cpp";
 
-    protected override string? Description => "为 C++ 类生成 C 导出层，再据此生成 C# 绑定";
+    protected override string? Description => "为 C++ 类生成 C 导出层，并根据该导出层生成 C# 绑定。";
 
     protected override CppShimGenerator CreateGenerator(CppCommandOptions options, string[] passthroughArguments)
         => new(options, passthroughArguments)

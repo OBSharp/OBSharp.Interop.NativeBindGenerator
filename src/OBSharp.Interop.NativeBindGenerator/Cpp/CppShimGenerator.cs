@@ -2656,7 +2656,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         }
 
         // 导出符号 → 库名清单：CBindingGenerator 据此生成每个函数的 LibraryImport 库名
-        Files.Add(new(ShimOptions.LibraryManifestFileName, BuildLibraryManifest(libraries)));
+        Files.Add(new(ShimOptions.LibraryManifestOutputName, BuildLibraryManifest(libraries)));
 
         // 写出前断言：扫描实际输出文本中的已知模板名（名单来自 AST 判定，不维护手写黑名单）
         AssertNoBareTemplateNames(Files, UninstantiatedTemplateNames());
