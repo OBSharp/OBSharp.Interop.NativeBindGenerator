@@ -50,10 +50,7 @@ public sealed partial record class QtCommandOptions(
     public static QtCommandOptions ParseOptions(ParseResult parseResult)
     {
         return new(
-            IHeaderOptions.HeaderPaths(
-                parseResult.GetRequiredValue(HeaderOption),
-                parseResult.GetRequiredValue(HeaderDirectoryOption),
-                parseResult.GetRequiredValue(HeaderExcludeOption)),
+            parseResult.GetRequiredValue(HeaderOption),
             parseResult.GetRequiredValue(StringMarshallerNameOption),
             parseResult.GetRequiredValue(ReturnStringMarshallerNameOption),
             parseResult.GetValue(FourByteBooleanOption),

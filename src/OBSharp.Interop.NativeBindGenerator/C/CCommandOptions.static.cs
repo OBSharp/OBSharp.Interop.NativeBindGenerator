@@ -20,23 +20,6 @@ public sealed partial record class CCommandOptions
         DefaultValueFactory = _ => [],
     };
 
-    public static Option<DirectoryInfo[]> HeaderDirectoryOption { get; } = new("--header-directory")
-    {
-        Description = "指定递归搜索头文件的目录。可以重复指定，目录中的 .h 与 .hpp 文件会自动追加到 --header。",
-        Arity = ArgumentArity.ZeroOrMore,
-        AllowMultipleArgumentsPerToken = true,
-        DefaultValueFactory = _ => [],
-    };
-
-    public static Option<string[]> HeaderExcludeOption { get; } = new("--header-exclude")
-    {
-        Description = "指定递归搜索时要排除的路径片段，例如 util/windows。可以重复指定。",
-        Arity = ArgumentArity.ZeroOrMore,
-        AllowMultipleArgumentsPerToken = true,
-        DefaultValueFactory = _ => [],
-    };
-
-
     public static Option<string> StringMarshallerNameOption { get; } = new("--string-marshaller")
     {
         Description = "指定 const char* 参数使用的自定义 marshaller 类型名。",
@@ -184,8 +167,6 @@ public sealed partial record class CCommandOptions
     public static IEnumerable<Option> ConfigureOptions()
     {
         yield return HeaderOption;
-        yield return HeaderDirectoryOption;
-        yield return HeaderExcludeOption;
         yield return StringMarshallerNameOption;
         yield return ReturnStringMarshallerNameOption;
         yield return FourByteBooleanOption;

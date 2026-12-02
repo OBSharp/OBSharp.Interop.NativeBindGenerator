@@ -321,8 +321,6 @@ animation.StateChanged -= handler;   // 退订，断开同一次订阅建立的�
 | 选项 | 默认值 | 说明 |
 | --- | --- | --- |
 | `--header` | 无 | 要解析的头文件；可重复指定，一次也可给多个，至少需要一个。 |
-| `--header-directory` | 无 | 递归搜索头文件的目录；其中的 `.h`/`.hpp` 会自动追加到 `--header`。 |
-| `--header-exclude` | 无 | 递归搜索时按**相对路径片段**排除的目录或文件；可重复指定，例如 `util/windows`。 |
 | `--namespace`、`-n` | `OBSharp.Interop.Generated` | 生成的 C# 命名空间。 |
 | `--library-name`、`-l` | `native` | `LibraryImport` 使用的原生库名。 |
 | `--library-manifest` | 无 | 导出符号到共享库名的映射清单；给出后每个函数按清单指向真正包含它的库。 |

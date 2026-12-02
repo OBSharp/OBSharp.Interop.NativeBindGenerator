@@ -10,15 +10,74 @@ using OBSharp.Interop.NativeBindGenerator.Cpp.Qt;
 // `--` 之后的所有参数原样交给 libclang，生成器不做任何内部处理；
 // 根命令与子命令都接受未匹配 token，那正是 clang 参数。
 
+Command c = new CCommand().Build();
+Command cpp = new CppCommand().Build();
+Command qt = new QtCommand().Build();
+
 RootCommand root = new("从 C 与 C++ 头文件生成 C# P/Invoke 绑定。")
 {
     TreatUnmatchedTokensAsErrors = false,
     Subcommands =
     {
-        new CCommand().Build(),
-        new CppCommand().Build(),
-        new QtCommand().Build(),
+        c,
+        cpp,
+        qt,
     },
 };
 
+// 解析器会把未知的长选项当成普通参数继续解析（与 clang 参数混在一起），拼错的选项因此可能被
+// 悄悄吞掉。这里在解析前单独挑出 `--` 之前不存在的长选项，避免删除或拼错的长选项被 --header
+// 当成头文件路径。
+if (FindUnknownOptions(args, [c, cpp, qt]) is { Length: not 0 } unknownOptions)
+{
+    Console.Error.WriteLine("未识别的选项：" + string.Join(' ', unknownOptions));
+    Console.Error.WriteLine("可用选项见 --help；要传给 clang 的参数必须放在 -- 之后。");
+    return 1;
+}
+
 return await root.Parse(args).InvokeAsync();
+
+static string[] FindUnknownOptions(string[] arguments, IReadOnlyList<Command> commands)
+{
+    int boundary = Array.IndexOf(arguments, "--");
+    int end = boundary < 0 ? arguments.Length : boundary;
+    // 没有子命令或第一个参数本身就是选项时交给解析器处理
+    if (end is 0 || arguments[0].StartsWith("--", StringComparison.Ordinal))
+        return [];
+
+    Command? command = commands.FirstOrDefault(item => string.Equals(item.Name, arguments[0], StringComparison.Ordinal));
+    if (command is null)
+        return [];
+
+    HashSet<string> knownOptions = [with(StringComparer.Ordinal)];
+    foreach (Option option in command.Options)
+    {
+        AddLongOptionName(knownOptions, option.Name);
+        foreach (string alias in option.Aliases)
+            AddLongOptionName(knownOptions, alias);
+    }
+
+    // help 选项由解析器注入，不在 command.Options 里
+    knownOptions.Add("--help");
+
+    List<string> unknown = [];
+    for (int i = 1; i < end; i++)
+    {
+        string token = arguments[i];
+        if (!token.StartsWith("--", StringComparison.Ordinal))
+            continue;
+
+        if (!knownOptions.Contains(token))
+            unknown.Add(token);
+    }
+
+    return [.. unknown];
+}
+
+static void AddLongOptionName(HashSet<string> knownOptions, string name)
+{
+    // Option.Name 可能带前缀（--header），也可能只给裸名（header）；两种写法都收进来
+    string alias = name.StartsWith('-') ? name : "--" + name;
+    if (alias.StartsWith("--", StringComparison.Ordinal))
+        knownOptions.Add(alias);
+}
