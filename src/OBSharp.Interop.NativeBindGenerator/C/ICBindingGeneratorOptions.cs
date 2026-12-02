@@ -34,6 +34,16 @@ public interface ICBindingGeneratorOptions
     /// </remarks>
     bool FourByteBoolean { get; }
 
+    /// <summary>
+    /// 句柄类派生自哪个基类型，默认 .NET 内置的 <see cref="System.Runtime.InteropServices.SafeHandle"/>。
+    /// </summary>
+    /// <remarks>
+    /// 想给句柄套一层自有基类时改它（例如统一实现断开 / 释放语义）。生成器只把句柄声明成
+    /// <c>partial class Xxx : &lt;该类型&gt;</c>，其余成员（<c>IsInvalid</c>、<c>ReleaseHandle</c>、
+    /// <c>Null</c> 等）仍按 SafeHandle 的约定生成，因此该类型必须派生自 <c>SafeHandle</c>。
+    /// </remarks>
+    string SafeHandleName => "global::System.Runtime.InteropServices.SafeHandle";
+
 
     /// <summary>
     /// NativeTypeNameAttribute 的名称 <br/>

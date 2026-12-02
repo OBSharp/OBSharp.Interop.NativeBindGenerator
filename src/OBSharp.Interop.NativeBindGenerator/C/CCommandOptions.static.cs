@@ -61,6 +61,12 @@ public sealed partial record class CCommandOptions
         DefaultValueFactory = _ => null,
     };
 
+    public static Option<string> SafeHandleNameOption { get; } = new("--safe-handle-name")
+    {
+        Description = "句柄类的基类型名；想给句柄套自有基类时改它，必须派生自 SafeHandle",
+        DefaultValueFactory = _ => "global::System.Runtime.InteropServices.SafeHandle",
+    };
+
     public static Option<Dictionary<string, string>> TypeMapOption { get; } = new("--map-type")
     {
         Description = "记录原生类型到托管类型的映射，例如 int -> int",
@@ -227,6 +233,7 @@ public sealed partial record class CCommandOptions
         yield return ReturnStringMarshallerNameOption;
         yield return FourByteBooleanOption;
 
+        yield return SafeHandleNameOption;
         yield return NativeTypeNameAttributeNameOption;
         yield return TypeMapOption;
         yield return LibraryNameOption;

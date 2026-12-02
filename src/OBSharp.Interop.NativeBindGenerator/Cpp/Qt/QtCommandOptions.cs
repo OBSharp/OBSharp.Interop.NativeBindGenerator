@@ -14,6 +14,7 @@ public sealed partial record class QtCommandOptions(
     string StringMarshallerName,
     string ReturnStringMarshallerName,
     bool FourByteBoolean,
+    string SafeHandleName,
 
     string? NativeTypeNameAttributeName,
     Dictionary<string, string> TypeMap,
@@ -53,6 +54,7 @@ public sealed partial record class QtCommandOptions(
             parseResult.GetRequiredValue(StringMarshallerNameOption),
             parseResult.GetRequiredValue(ReturnStringMarshallerNameOption),
             parseResult.GetValue(FourByteBooleanOption),
+            parseResult.GetRequiredValue(SafeHandleNameOption),
 
             parseResult.GetValue(NativeTypeNameAttributeNameOption),
             parseResult.GetRequiredValue(TypeMapOption),

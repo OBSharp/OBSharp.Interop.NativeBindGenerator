@@ -1137,7 +1137,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// <param name="releaseFunc">普通句柄的释放函数；为 null 时 <c>ReleaseHandle</c> 只返回 <c>true</c>。</param>
     /// <param name="disconnectFunctionName">连接句柄的断开函数（与释放函数相同时可只给后者）。</param>
     /// <param name="keepsCallbackContext">是否保管回调上下文（信号连接句柄）。</param>
-    private protected static string EmitHandleType(
+    private protected string EmitHandleType(
         string name,
         string nativeName,
         string? releaseFunc,
@@ -1154,7 +1154,8 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         writer.WriteLine("/// </summary>");
         writer.Write("public unsafe partial class ");
         writer.Write(name);
-        writer.Write(" : global::System.Runtime.InteropServices.SafeHandle");
+        // 基类型可由 --safe-handle-name 指定（例如套一层自有基类）；默认就是 .NET 的内置 SafeHandle
+        writer.Write(" : " + options.SafeHandleName);
         writer.WriteLine();
         writer.WriteLine("{");
         writer.WriteLine("    public override bool IsInvalid => handle is 0;");
@@ -1622,7 +1623,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// <remarks>
     /// 只出现在函数签名里的不透明记录（回调里的裸指针形参等）走这里；带释放函数的句柄由子类按需重写。
     /// </remarks>
-    private protected static string EmitPlainHandleType(string name, string nativeName)
+    private protected string EmitPlainHandleType(string name, string nativeName)
         => EmitHandleType(name, nativeName, releaseFunc: null, disconnectFunctionName: null, keepsCallbackContext: false);
 
     /// <summary>

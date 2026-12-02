@@ -338,6 +338,7 @@ animation.StateChanged -= handler;   // 退订，断开同一次订阅建立的�
 | `--keywords` | C# 关键字列表 | 生成标识符时用于避让的关键字集合，可覆盖。 |
 | `--methods-per-file` | `128` | 每个托管方法文件最多包含的方法或属性数量。 |
 | `--four-byte-boolean` | 关闭 | 将 `bool` 按 4 字节 `UnmanagedType.Bool` 封送；默认按 1 字节 `UnmanagedType.I1`。 |
+| `--safe-handle-name` | `global::System.Runtime.InteropServices.SafeHandle` | 句柄类的基类型名；想给句柄套一层自有基类（例如统一实现断开/释放语义）时改它。该类型必须派生自 `SafeHandle`，其余成员仍按 SafeHandle 的约定生成。 |
 | `--string-marshaller` | UTF-8 封送 | 为 `const char*` 参数指定自定义 marshaller 类型名。 |
 | `--return-string-marshaller` | UTF-8 封送 | 为 `const char*` 返回值指定自定义 marshaller 类型名；借用返回的字符串应换成只复制、不释放的 marshaller。 |
 

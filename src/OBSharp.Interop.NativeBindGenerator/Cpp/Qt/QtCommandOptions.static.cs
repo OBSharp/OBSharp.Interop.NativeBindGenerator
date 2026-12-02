@@ -23,6 +23,8 @@ public sealed partial record class QtCommandOptions
 
     public static Option<bool> FourByteBooleanOption { get; } = CppCommandOptions.FourByteBooleanOption;
 
+    public static Option<string> SafeHandleNameOption { get; } = CppCommandOptions.SafeHandleNameOption;
+
 
     public static Option<string?> NativeTypeNameAttributeNameOption { get; } = CppCommandOptions.NativeTypeNameAttributeNameOption;
 

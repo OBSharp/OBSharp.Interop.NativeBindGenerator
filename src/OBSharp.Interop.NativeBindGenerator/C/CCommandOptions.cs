@@ -14,6 +14,7 @@ public sealed partial record class CCommandOptions(
     string StringMarshallerName,
     string ReturnStringMarshallerName,
     bool FourByteBoolean,
+    string SafeHandleName,
 
     string? NativeTypeNameAttributeName,
     Dictionary<string, string> TypeMap,
@@ -44,6 +45,7 @@ public sealed partial record class CCommandOptions(
             parseResult.GetRequiredValue(StringMarshallerNameOption),
             parseResult.GetRequiredValue(ReturnStringMarshallerNameOption),
             parseResult.GetValue(FourByteBooleanOption),
+            parseResult.GetRequiredValue(SafeHandleNameOption),
 
             parseResult.GetValue(NativeTypeNameAttributeNameOption),
             parseResult.GetRequiredValue(TypeMapOption),

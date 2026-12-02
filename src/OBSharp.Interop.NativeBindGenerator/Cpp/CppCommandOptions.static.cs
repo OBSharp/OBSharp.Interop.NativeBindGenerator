@@ -25,6 +25,8 @@ public sealed partial record class CppCommandOptions
 
     public static Option<bool> FourByteBooleanOption => CCommandOptions.FourByteBooleanOption;
 
+    public static Option<string> SafeHandleNameOption => CCommandOptions.SafeHandleNameOption;
+
 
     public static Option<string?> NativeTypeNameAttributeNameOption => CCommandOptions.NativeTypeNameAttributeNameOption;
 
