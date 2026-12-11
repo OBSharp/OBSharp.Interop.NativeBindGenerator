@@ -99,68 +99,12 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  comment:
-    needs: build
-    name: 评论
-    if: github.event_name == 'pull_request'
-    permissions:
-      pull-requests: write
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: 下载构建产物
-        uses: actions/download-artifact@v8
-        with:
-          name: nuget-packages
-          path: artifacts
-
-      - name: 生成校验和
-        id: checksum
-        run: |
-          $Algorithm = 'SHA256'
-          $Files = Get-ChildItem artifacts -File |
-            Where-Object { $_.Extension -in '.nupkg', '.snupkg' } |
-            Sort-Object Name
-
-          $Rows = @(
-            '| FileName | SHA256 |'
-            '| :- | :-: |'
-          )
-
-          foreach ($File in $Files) {
-            $Hash = (Get-FileHash $File.FullName -Algorithm $Algorithm).Hash
-            $Rows += "| $($File.Name) | $Hash |"
-          }
-
-          $Rows -join "`n" | Set-Content checksum.md -Encoding utf8
-
-      - name: 在 PR 里发送评论
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          $Checksum = Get-Content checksum.md -Raw
-
-          $Body = @"
-          ## :rocket: Build artifacts are available
-
-          [Download NuGet Packages](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})
-
-          $Checksum
-          "@
-
-          gh pr comment $env:PR_NUMBER `
-            --body $Body `
-            --create-if-none `
-            --edit-last
-
   release:
     needs: build
     name: 发布
     if: startsWith(github.ref, 'refs/tags/')
     permissions:
       contents: write
-      discussions: write
       packages: write
     runs-on: ubuntu-latest
 
