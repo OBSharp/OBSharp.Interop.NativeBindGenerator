@@ -293,7 +293,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
             // 这类参数改用 const 引用传递，不构造也不析构
             lambdaParameters.Add(byValue
                 ? SignalLambdaParameter(argument, cppTypes[i]) + " p" + i.ToString(CultureInfo.InvariantCulture)
-                : "const " + cppTypes[i] + "& p" + i.ToString(CultureInfo.InvariantCulture));
+                : EnsureConstPrefix(cppTypes[i]) + "& p" + i.ToString(CultureInfo.InvariantCulture));
             // 回调实参必须与 C 形参**同源**：形参是 void* / 句柄指针时，实参也要是同一层级的指针，
             // 否则按值对象接不进 void*（C2664）；已是指针的实参不能再取一次地址
             lambdaArguments.Add(SignalArgument(argument, parameter, !byValue, cppTypes[i], i));
@@ -333,8 +333,14 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
         if (HasConstPointee(argument.Type) is false)
             return cppType;
 
-        return cppType.StartsWith("const ", StringComparison.Ordinal) ? cppType : "const " + cppType;
+        return EnsureConstPrefix(cppType);
     }
+
+    /// <summary>
+    /// 为 C++ 类型补充一个前置 <c>const</c>，已有限定时保持原样。
+    /// </summary>
+    private static string EnsureConstPrefix(string cppType)
+        => cppType.StartsWith("const ", StringComparison.Ordinal) ? cppType : "const " + cppType;
 
     /// <summary>
     /// 指向的目标是否带 <c>const</c> 限定。
@@ -452,10 +458,18 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
         // 引用接参时形参是 const 引用，取址得到的是 const T*，必须先去掉 const 才能转成
         // 非 const 的句柄指针（reinterpret_cast 不能隐式丢弃 const）
         string address = byReference
-            ? "const_cast<" + cppType + "*>(&" + name + ")"
+            ? "const_cast<" + RemoveConstPrefix(cppType) + "*>(&" + name + ")"
             : "&" + name;
         return cType is "void*" ? address : "reinterpret_cast<" + cType + ">(" + address + ")";
     }
+
+    /// <summary>
+    /// 移除 C++ 类型文本开头的 <c>const</c>，供去除顶层限定的 <c>const_cast</c> 使用。
+    /// </summary>
+    private static string RemoveConstPrefix(string cppType)
+        => cppType.StartsWith("const ", StringComparison.Ordinal)
+            ? cppType["const ".Length..]
+            : cppType;
 
     /// <summary>
     /// 回调 typedef：首参是用户数据，其余按顺序对应信号形参。

@@ -1720,11 +1720,32 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     private static string RecordCppName(CXType type)
     {
         string spelling = type.Spelling.ToString();
-        if (spelling.Length is not 0)
-            return StripQualifiers(spelling);
-
         CXCursor declaration = type.Declaration;
-        return declaration.IsNull ? "void" : QualifiedName(declaration);
+        string qualifiedName = declaration.IsNull ? "" : QualifiedName(declaration);
+        string strippedSpelling = StripQualifiers(spelling);
+        string declarationSpelling = declaration.IsNull
+            ? ""
+            : StripQualifiers(declaration.Type.Spelling.ToString());
+
+        // libclang 对嵌套记录的规范类型有时只保留短名（例如 Connection），
+        // 但生成的 shim 位于全局命名空间，必须写成 QMetaObject::Connection。
+        // 模板实例的完整拼写包含实参列表，不能用声明名替换（例如 QFlags<T>）。
+        // 模板嵌套类型的 QualifiedName 会丢掉外层模板实参（例如
+        // QList<QEventPoint>::const_iterator → QList::const_iterator），
+        // 而声明类型的拼写仍保留完整限定名。
+        if (declarationSpelling.Contains(">::", StringComparison.Ordinal))
+            return declarationSpelling;
+
+        if (strippedSpelling.Contains('<', StringComparison.Ordinal) is false
+            && qualifiedName.Contains("::", StringComparison.Ordinal))
+        {
+            return qualifiedName;
+        }
+
+        if (strippedSpelling.Length is not 0)
+            return strippedSpelling;
+
+        return qualifiedName.Length is not 0 ? qualifiedName : "void";
     }
 
     /// <summary>
