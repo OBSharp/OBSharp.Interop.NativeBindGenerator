@@ -85,10 +85,10 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     private readonly Dictionary<(string Host, string Candidate), string> _methodNameOverrides = [];
 
     /// <summary>
-    /// 被 <see cref="AllocateMemberName"/> 判定为与 <see cref="System.Runtime.InteropServices.SafeHandle"/> 成员重名、
-    /// 从而追加了下划线后缀的成员，键为宿主类型名与最终成员名。
+    /// 因与基类成员（<see cref="object"/> 与 <see cref="System.Runtime.InteropServices.SafeHandle"/>）重名
+    /// 而追加了下划线后缀的成员，键为宿主类型名与最终成员名。
     /// </summary>
-    private readonly HashSet<(string Host, string Name)> _renamedHandleMembers = [];
+    private readonly HashSet<(string Host, string Name)> _renamedBaseMembers = [];
     private readonly List<FunctionInfo> _functions = [];
     private readonly Dictionary<string, string> _libraryBySymbol = [with(StringComparer.Ordinal)];
     private readonly List<ConstantInfo> _constants = [];
@@ -1951,8 +1951,8 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// 成员重命名时返回说明注释，避免调用方困惑于下划线后缀的来源。
     /// </summary>
     private string[] MemberComment(HostInfo host, string memberName)
-        => _renamedHandleMembers.Contains((host.Name, memberName))
-            ? ["/// <summary>", "/// 因与 SafeHandle 成员重名而追加下划线，语义与同名原生成员一致。", "/// </summary>"]
+        => _renamedBaseMembers.Contains((host.Name, memberName))
+            ? ["/// <summary>", "/// 因与基类成员重名而追加下划线，语义与同名原生成员一致。", "/// </summary>"]
             : [];
 
     /// <summary>
@@ -2608,8 +2608,10 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             : EscapeIdentifier(candidate);
         (string Host, string Name) key = (host.Name, name);
         string signature = OverloadSignature(info);
+        bool renamed = IsReservedBaseMember(host, name);
 
-        if (_usedMemberNames.Add(key))
+        // 与基类成员同名的业务成员即便尚未被占用也必须避让，否则会隐藏 object / SafeHandle 的成员
+        if (!renamed && _usedMemberNames.Add(key))
         {
             _methodSignatures[key] = [signature];
             return name;
@@ -2622,8 +2624,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             return name;
         }
 
-        // 同名同签名，或与属性/工厂撞名：按旧规则消歧
-        bool renamed = host.Kind is HostKind.Handle && SafeHandleMemberNames.Contains(candidate);
+        // 同名同签名，或与属性/工厂/基类成员撞名：追加下划线消歧
         do
         {
             name += "_";
@@ -2635,7 +2636,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         _methodNameOverrides.TryAdd((host.Name, candidate), name);
 
         if (renamed)
-            _renamedHandleMembers.Add((host.Name, name));
+            _renamedBaseMembers.Add((host.Name, name));
 
         return name;
     }
@@ -2711,16 +2712,17 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     private string AllocateMemberName(HostInfo host, string candidate)
     {
         string name = EscapeIdentifier(candidate);
-        bool renamed = false;
-        while (!_usedMemberNames.Add((host.Name, name)))
-        {
-            name += "_";
-            // 句柄宿主上，SafeHandle 的公共成员已被预先登记；撞上它们说明业务成员重名
-            renamed |= host.Kind is HostKind.Handle && SafeHandleMemberNames.Contains(candidate);
-        }
 
-        if (renamed)
-            _renamedHandleMembers.Add((host.Name, name));
+        // 与基类成员重名时先让开，再按实际占用情况继续追加后缀
+        bool baseClash = IsReservedBaseMember(host, candidate);
+        if (baseClash)
+            name += "_";
+
+        while (!_usedMemberNames.Add((host.Name, name)))
+            name += "_";
+
+        if (baseClash)
+            _renamedBaseMembers.Add((host.Name, name));
 
         return name;
     }
@@ -2747,6 +2749,32 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         "Opened",
         "Closed",
     ];
+
+    /// <summary>
+    /// <see cref="object"/> 的公共成员名。
+    /// </summary>
+    /// <remarks>
+    /// 生成的成员若与这些名字相同会隐藏基类成员并触发 CS0108（例如原生 <c>xxx_get_type</c>
+    /// 会生成 <c>GetType()</c>，与 <see cref="object.GetType"/> 撞名）。
+    /// 它们与宿主是否继承 <c>SafeHandle</c> 无关，因此对全部宿主一视同仁地视为保留名。
+    /// </remarks>
+    private static readonly HashSet<string> ObjectMemberNames =
+    [
+        "GetType",
+        "ToString",
+        "Equals",
+        "GetHashCode",
+        "MemberwiseClone",
+        "Finalize",
+    ];
+
+    /// <summary>
+    /// 成员名是否与基类成员冲突：<see cref="ObjectMemberNames"/>，以及句柄宿主的
+    /// <see cref="SafeHandleMemberNames"/>。
+    /// </summary>
+    private static bool IsReservedBaseMember(HostInfo host, string candidate)
+        => ObjectMemberNames.Contains(candidate)
+            || (host.Kind is HostKind.Handle && SafeHandleMemberNames.Contains(candidate));
 
     // ---- 属性配对 ----
 
@@ -2806,6 +2834,16 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             if (draft.Getter is null)
             {
                 EmitAccessorAsMethod(draft.Setter!);
+                continue;
+            }
+
+            // 与基类成员重名时不能生成属性，同样退化成方法（方法路径会追加下划线避让）
+            if (IsReservedBaseMember(draft.Host, draft.Name))
+            {
+                EmitAccessorAsMethod(draft.Getter);
+                if (draft.Setter is { } reservedSetter)
+                    EmitAccessorAsMethod(reservedSetter);
+
                 continue;
             }
 

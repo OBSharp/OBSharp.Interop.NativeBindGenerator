@@ -429,6 +429,7 @@ public enum Log : int
 - 带参数的 `create` 函数生成托管**构造函数重载**，例如 `public Xxx(int a)`：它先取出导入层已构造好的句柄，再把原生指针接过来并置旧实例无效（所有权只归一处）。
 - 因此 `new Xxx()` 与 `Xxx.Create()` 语义不同：前者只得到一个无效句柄，后者才真正创建原生对象。
 - 句柄类型的业务成员若与 `SafeHandle` 的公开成员（`IsInvalid`、`Handle`、`Close`、`Dispose` 等）重名，托管侧成员名会**追加一个下划线**（例如 `IsInvalid` → `IsInvalid_`），并在 XML 文档注释里说明原因；C 侧导出符号名不变。
+- 任何宿主的业务成员若与 `object` 的公开成员（`GetType`、`ToString`、`Equals`、`GetHashCode` 等）重名，同样**追加一个下划线**（例如原生 `obs_service_get_type` 生成 `GetType_`）。否则会隐藏继承来的成员并触发 CS0108。
 
 ### C++ 转发
 
