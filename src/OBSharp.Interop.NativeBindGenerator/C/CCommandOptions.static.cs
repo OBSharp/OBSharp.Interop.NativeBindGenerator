@@ -136,6 +136,14 @@ public sealed partial record class CCommandOptions
         DefaultValueFactory = _ => [],
     };
 
+    public static Option<string[]> ExcludeSymbolsOption { get; } = new("--exclude-symbol")
+    {
+        Description = "指定不生成绑定的原生导出符号；由调用方自行手写维护这些 API。只跳过该符号的函数声明，签名里出现的类型仍会正常生成。",
+        Arity = ArgumentArity.ZeroOrMore,
+        AllowMultipleArgumentsPerToken = true,
+        DefaultValueFactory = _ => [],
+    };
+
     public static Option<string[]> KeywordsOption { get; } = new("--keywords")
     {
         Description = "指定生成标识符时要避开的 C# 关键字列表。",
@@ -186,6 +194,7 @@ public sealed partial record class CCommandOptions
         yield return TrimPrefixesOption;
         yield return ExcludeSystemHeadersOption;
         yield return ExternalTrimPrefixesOption;
+        yield return ExcludeSymbolsOption;
         yield return KeywordsOption;
         yield return MethodsPerFileOption;
         yield return QuietOption;

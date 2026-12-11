@@ -90,6 +90,12 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// </summary>
     private readonly HashSet<(string Host, string Name)> _renamedBaseMembers = [];
     private readonly List<FunctionInfo> _functions = [];
+
+    /// <summary>
+    /// 被 <see cref="ICBindingGeneratorOptions.ExcludeSymbols"/> 跳过、由调用方手写维护的函数数。
+    /// 不计入「无法映射」的跳过统计。
+    /// </summary>
+    private int _excludedFunctionCount;
     private readonly Dictionary<string, string> _libraryBySymbol = [with(StringComparer.Ordinal)];
     private readonly List<ConstantInfo> _constants = [];
     private readonly HashSet<string> _constantNames = [with(StringComparer.Ordinal)];
@@ -1835,6 +1841,14 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     {
         foreach (CXCursor cursor in functions)
         {
+            // 调用方接管的符号：不产出导入与封装，由手写代码自行维护。
+            // 类型在 CollectTypes 阶段已经收集，因此这些签名里的结构体照常生成。
+            if (options.ExcludeSymbols.Contains(cursor.Spelling.ToString()))
+            {
+                _excludedFunctionCount++;
+                continue;
+            }
+
             FunctionInfo info;
             try
             {
@@ -3199,8 +3213,9 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             return;
 
         Console.WriteLine($"生成了 {_functions.Count} 个函数、{_typeSources.Count} 个类型的 C# 绑定。");
-        if (functionCount > _functions.Count)
-            Console.Error.WriteLine($"跳过了 {functionCount - _functions.Count} 个无法映射的函数。");
+        int unmappable = functionCount - _excludedFunctionCount - _functions.Count;
+        if (unmappable > 0)
+            Console.Error.WriteLine($"跳过了 {unmappable} 个无法映射的函数。");
     }
 
     private static WrapHostKind WrapKindOf(HostInfo host)

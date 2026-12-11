@@ -166,4 +166,13 @@ public interface ICBindingGeneratorOptions
     /// 为空表示沿用 <see cref="TrimPrefixes"/>。
     /// </remarks>
     IReadOnlyList<string> ExternalTrimPrefixes => [];
+
+    /// <summary>
+    /// 不生成绑定的原生导出符号名，精确匹配。
+    /// </summary>
+    /// <remarks>
+    /// 供调用方接管某些导出：这些符号的函数声明不再产出导入与封装，改由调用方手写维护。
+    /// 只作用于函数，签名里出现的类型仍照常生成，因此手写代码可以直接引用它们。
+    /// </remarks>
+    IReadOnlyList<string> ExcludeSymbols => [];
 }
