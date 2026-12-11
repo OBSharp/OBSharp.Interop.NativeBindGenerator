@@ -378,6 +378,7 @@ animation.StateChanged -= handler;   // 退订，断开同一次订阅建立的�
 - C# 方法只包含 `...` 之前的参数，不生成 `params` 数组，调用时无法再传入变参实参；例如 `void blog(int log_level, const char *format, ...);` 生成 `blog(int log_level, [MarshalAs(UnmanagedType.LPUTF8Str)] string? format)`。
 - XML 文档注释中的原生声明保留 `...`，例如 `<c>void blog(int, const char *, ...)</c>`，并附一条说明。
 - 变参函数指针（如结构体字段 `int (*handler)(const char*, ...)`）仍会被**跳过**，并在 stderr 打印跳过提示。
+- 只有当声明里真的写了 `...` 才算变参：`int (*handler)()` 这类**未声明形参表**的旧式声明（K&R 风格，libclang 报为 `CXType_FunctionNoProto`）与 `int (*handler)(void)` 等价，会照常生成为 `delegate* unmanaged[Cdecl]<...>`，不会被跳过。
 
 > 注意：只绑定定参部分并不能解决变参调用本身的 ABI 问题。在 x86-64 SysV（Linux/macOS）上，调用变参函数时调用方需通过 `AL` 寄存器告知使用的向量寄存器个数；`LibraryImport` 生成的调用不会设置该寄存器，若原生函数经由 `va_arg` 读取浮点变参，行为是未定义的。只有当原生函数不读取浮点变参，或平台/调用约定不依赖 `AL`（例如 Windows x64）时，这样生成的绑定才可信赖。
 

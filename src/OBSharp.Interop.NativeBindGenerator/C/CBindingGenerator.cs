@@ -502,7 +502,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
     private MappedType MapFunctionPointer(CXType function, string spelling)
     {
-        if (function.IsFunctionTypeVariadic)
+        if (IsVariadic(function))
             throw new NotSupportedException("变参函数指针无法映射到 C# 函数指针");
 
         List<string> parts = [];
@@ -602,6 +602,20 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             }
         }
     }
+
+    /// <summary>
+    /// 判断函数类型是否为「真正的」变参函数，即带省略号 <c>...</c> 的声明。
+    /// </summary>
+    /// <remarks>
+    /// 不能直接用 <see cref="CXType.IsFunctionTypeVariadic"/>：libclang 把 <c>int (*f)()</c> 这类
+    /// 未声明形参表的旧式声明（K&amp;R 风格，<see cref="CXTypeKind.CXType_FunctionNoProto"/>）
+    /// 也报告为变参。这与 <c>int (*f)(void)</c>（<see cref="CXTypeKind.CXType_FunctionProto"/>，没有变参）
+    /// 在本意上等价，按变参处理会把整个结构体连同一串函数一起判成无法映射。
+    /// 因此只有原型声明才可能是变参，未声明形参表的一律按定参处理。
+    /// </remarks>
+    private static bool IsVariadic(CXType function)
+        => function.kind is CXTypeKind.CXType_FunctionProto
+            && function.IsFunctionTypeVariadic;
 
     /// <summary>
     /// 标量类型到 C# 类型的映射；宽度随平台变化的 <c>long</c> / <c>unsigned long</c> 按实际字节数落位。
@@ -2426,7 +2440,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
                     CXCallingConv.CXCallingConv_X86ThisCall => "CallConvThiscall",
                     _ => "CallConvCdecl",
                 },
-                IsVariadic = function.Type.IsFunctionTypeVariadic,
+                IsVariadic = IsVariadic(function.Type),
                 IsCreateAssociate = isCreate,
             };
 
