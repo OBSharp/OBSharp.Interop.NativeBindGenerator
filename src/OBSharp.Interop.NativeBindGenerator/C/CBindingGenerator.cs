@@ -2494,7 +2494,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             info.Role = DetermineRole(info);
             info.PropertyName = info.Role is FunctionRole.Method
                 ? null
-                : TryGetPropertyName(logicalName, host, remainder, info.TrimmedName);
+                : TryGetPropertyName(host, remainder, info.TrimmedName, info.Role);
             info.ManagedName = ManagedMemberName(info);
 
             return info;
@@ -2571,24 +2571,45 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             && !mappedType.StartsWith("delegate*", StringComparison.Ordinal);
 
     /// <summary>
-    /// 属性名：去掉宿主类型前缀与 <c>set_</c>/<c>get_</c> 修饰词后按 Pascalize 处理；结果不是合法标识符时放弃映射。
+    /// 属性名：去掉宿主类型前缀后按 Pascalize 处理，再按角色剥离 <c>Set</c>/<c>Get</c> 修饰词；
+    /// 结果不是合法标识符时放弃映射。
     /// </summary>
-    private static string? TryGetPropertyName(string functionName, HostInfo host, string remainder, string trimmedName)
+    private static string? TryGetPropertyName(HostInfo host, string remainder, string trimmedName, FunctionRole role)
     {
         // 宿主匹配用的是原生拼写（前缀此时还在），这里改用剥过前缀的名字：
         // 没有宿主时整名就是成员名，有宿主时余下部分才是
         string name = host.Kind is HostKind.NativeMethods ? trimmedName : remainder;
-
-        if (name.StartsWith("set_", StringComparison.OrdinalIgnoreCase))
-            name = name[4..];
-        else if (name.StartsWith("get_", StringComparison.OrdinalIgnoreCase))
-            name = name[4..];
-
         if (name.Length is 0)
             return null;
 
         string pascalized = name.Pascalize();
+        // 先 Pascalize 再按角色剥离 Get / Set 前缀，保留 Has / Is 等语义前缀
+        pascalized = role switch
+        {
+            FunctionRole.Setter => TryStripPrefix(pascalized, "Set"),
+            FunctionRole.Getter => TryStripPrefix(pascalized, "Get"),
+            _ => pascalized,
+        };
+
+        if (pascalized.Length is 0)
+            return null;
+
         return IsIdentifier(pascalized) ? pascalized : null;
+    }
+
+    /// <summary>
+    /// 仅当前缀后紧跟大写字母时剥离，避免误伤 Setup / Setting 等普通单词。
+    /// </summary>
+    private static string TryStripPrefix(string value, string prefix)
+    {
+        if (value.Length > prefix.Length
+            && value.StartsWith(prefix, StringComparison.Ordinal)
+            && char.IsUpper(value[prefix.Length]))
+        {
+            return value[prefix.Length..];
+        }
+
+        return value;
     }
 
     private static string ManagedMemberName(FunctionInfo info)
