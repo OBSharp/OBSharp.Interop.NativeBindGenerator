@@ -141,7 +141,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
     /// </summary>
     private static bool IsQStringPointerReturn(CXType resultType)
     {
-        CXType shape = Canonical(resultType);
+        var shape = Canonical(resultType);
         return shape.kind is CXTypeKind.CXType_Pointer
             && IsQString(Canonical(shape.PointeeType));
     }
@@ -151,7 +151,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
     /// </summary>
     private static bool IsQStringValueReturn(CXType resultType)
     {
-        CXType shape = Canonical(resultType);
+        var shape = Canonical(resultType);
         if (shape.kind is not CXTypeKind.CXType_Record)
             return false;
 
@@ -174,7 +174,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
     /// </remarks>
     protected override string? ParameterCType(CXType canonical, bool indirect)
     {
-        CXType shape = Canonical(canonical);
+        var shape = Canonical(canonical);
         if (IsQString(shape))
             return "char";
 
@@ -194,7 +194,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
     /// </remarks>
     protected override string BuildToCppExpression(string name, CXType canonical, string cType, string cppType)
     {
-        CXType shape = Canonical(canonical);
+        var shape = Canonical(canonical);
         if (IsQString(shape))
             return $"QString::fromUtf8({name})";
 
@@ -214,7 +214,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
     {
         base.DiscoverMembers(declarations);
 
-        foreach (ShimTypeInfo type in Types)
+        foreach (var type in Types)
             AppendSignalConnections(type);
 
         AppendDisconnectExport();
@@ -227,7 +227,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
     {
         base.DiscoverTypes(declarations);
 
-        foreach (ShimTypeInfo type in Types)
+        foreach (var type in Types)
             type.IsFrameworkType = IsQObjectType(type.Declaration);
     }
 
@@ -239,14 +239,14 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
         if (type.IsFrameworkType is false)
             return;
 
-        CXCursor definition = type.Declaration.Definition;
+        var definition = type.Declaration.Definition;
         if (definition.IsNull)
             return;
 
         int count = definition.NumMethods;
         for (int i = 0; i < count; i++)
         {
-            CXCursor method = definition.GetMethod((uint)i);
+            var method = definition.GetMethod((uint)i);
             if (IsSignal(method) is false || method.IsImplicit || method.CXXMethod_IsStatic)
                 continue;
 
@@ -279,8 +279,8 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
         int count = signal.NumArguments;
         for (int i = 0; i < count; i++)
         {
-            CXCursor argument = signal.GetArgument((uint)i);
-            ShimParameterInfo parameter = BuildParameter(argument, i);
+            var argument = signal.GetArgument((uint)i);
+            var parameter = BuildParameter(argument, i);
             if (parameter.CType is null)
                 return;
 
@@ -305,7 +305,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
         string connectionType = ConnectionTypeName();
         _connectionDeclarations.Add(connectionType);
 
-        List<string> parametersDeclaration = BuildConnectParameters(type, callbackName);
+        var parametersDeclaration = BuildConnectParameters(type, callbackName);
         string body = BuildConnectBody(type, signal, signalName, lambdaParameters, lambdaArguments);
 
         AddCustomExport(
@@ -347,7 +347,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
     /// </summary>
     private static bool HasConstPointee(CXType declared)
     {
-        CXType canonical = Canonical(declared);
+        var canonical = Canonical(declared);
         if (canonical.kind is not CXTypeKind.CXType_Pointer)
             return false;
 
@@ -366,7 +366,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
     /// </remarks>
     private static bool IsCopyableSignalParameter(CXCursor argument)
     {
-        CXType shape = PeelReference(Canonical(argument.Type));
+        var shape = PeelReference(Canonical(argument.Type));
         return shape.kind is not CXTypeKind.CXType_Record;
     }
 
@@ -511,7 +511,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
             ? "&" + type.CppName + "::" + signalName
             : "static_cast<" + memberPointerType + ">(&" + type.CppName + "::" + signalName + ")";
 
-        using StringWriter writer = CreateWriter();
+        using var writer = CreateWriter();
         // 句柄类型是 shim 自定义的不透明结构体，需要从 Qt 的连接对象强转
         writer.Write("return reinterpret_cast<");
         writer.Write(ConnectionTypeName());
@@ -564,7 +564,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
         string connectionType = ConnectionTypeName();
         _connectionDeclarations.Add(connectionType);
 
-        using StringWriter body = CreateWriter();
+        using var body = CreateWriter();
         // 句柄类型与 Qt 连接对象是不相关类型，只能用 reinterpret_cast 还原
         body.Write("auto* connection = reinterpret_cast<QMetaObject::Connection*>(handle);");
         body.WriteLine();
@@ -701,7 +701,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
         if (anchorIndex < 0)
             return header;
 
-        using StringWriter block = CreateWriter();
+        using var block = CreateWriter();
         block.WriteLine();
         block.Write("// Qt 信号连接：连接句柄与回调签名。");
         block.WriteLine();
@@ -761,14 +761,14 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
         if (cursor.Spelling.ToString() is "QObject")
             return true;
 
-        CXCursor definition = cursor.Definition;
+        var definition = cursor.Definition;
         if (definition.IsNull)
             return false;
 
         int baseCount = definition.NumBases;
         for (int i = 0; i < baseCount; i++)
         {
-            CXType baseType = Canonical(definition.GetBase((uint)i).Type);
+            var baseType = Canonical(definition.GetBase((uint)i).Type);
             if (baseType.kind is CXTypeKind.CXType_Record && IsQObjectType(baseType.Declaration))
                 return true;
         }
@@ -796,14 +796,14 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
     /// </summary>
     private static bool HasSignalAnnotation(CXCursor member)
     {
-        CXCursor specifier = FindAccessSpecifier(member);
+        var specifier = FindAccessSpecifier(member);
         if (specifier.IsNull || specifier.NumChildren <= 0)
             return false;
 
         int count = specifier.NumChildren;
         for (int i = 0; i < count; i++)
         {
-            CXCursor child = specifier.GetChild((uint)i);
+            var child = specifier.GetChild((uint)i);
             if (child.kind is CXCursorKind.CXCursor_AnnotateAttr
                 && child.Spelling.ToString() is "qt_signal")
             {
@@ -819,7 +819,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
     /// </summary>
     private static CXCursor FindAccessSpecifier(CXCursor member)
     {
-        CXCursor parent = member.SemanticParent;
+        var parent = member.SemanticParent;
         if (parent.IsNull)
             return default;
 
@@ -827,7 +827,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
         int count = parent.NumChildren;
         for (int i = 0; i < count; i++)
         {
-            CXCursor child = parent.GetChild((uint)i);
+            var child = parent.GetChild((uint)i);
             if (child.kind is CXCursorKind.CXCursor_CXXAccessSpecifier)
             {
                 current = child;
@@ -850,7 +850,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
     /// </remarks>
     private bool IsInsideSignalsBlock(CXCursor member)
     {
-        member.Location.GetExpansionLocation(out CXFile file, out uint line, out _, out _);
+        member.Location.GetExpansionLocation(out var file, out uint line, out _, out _);
         string path = file.Name.ToString();
         if (path.Length is 0 || line is 0)
             return false;
@@ -906,11 +906,11 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
     /// </remarks>
     private static bool IsOverloaded(CXCursor signal, string name)
     {
-        CXCursor scope = signal.SemanticParent;
+        var scope = signal.SemanticParent;
         if (scope.IsNull)
             return false;
 
-        CXCursor definition = scope.Definition;
+        var definition = scope.Definition;
         if (definition.IsNull is false)
             scope = definition;
 

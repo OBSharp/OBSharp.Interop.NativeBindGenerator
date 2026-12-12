@@ -258,8 +258,8 @@ public sealed partial record class CCommandOptions
     /// </summary>
     private static Dictionary<string, string> ParseTypeMap(ArgumentResult result)
     {
-        Dictionary<string, string> map = CreateDefaultTypeMap();
-        foreach (Token token in result.Tokens)
+        var map = CreateDefaultTypeMap();
+        foreach (var token in result.Tokens)
         {
             string entry = token.Value;
             int separator = entry.IndexOf('=');

@@ -194,7 +194,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         uint key = KeyOf(declaration);
         nativeName = NativeTypeName(declaration);
 
-        if (_typeStates.TryGetValue(key, out TypeState? existing))
+        if (_typeStates.TryGetValue(key, out var existing))
         {
             if (existing.Error is { } error)
                 throw new NotSupportedException(error);
@@ -358,7 +358,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// </summary>
     private void ProcessTypes(IEnumerable<CXType> types)
     {
-        foreach (CXType type in types)
+        foreach (var type in types)
         {
             try
             {
@@ -383,7 +383,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         if (TryMapTypedef(type, out string? typedefMapped))
             return new(typedefMapped!, [], spelling);
 
-        CXType shape = Unwrap(type);
+        var shape = Unwrap(type);
         switch (shape.kind)
         {
             case CXTypeKind.CXType_Void:
@@ -406,7 +406,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
             case CXTypeKind.CXType_Record:
                 {
-                    CXCursor declaration = shape.Declaration;
+                    var declaration = shape.Declaration;
                     if (declaration.Definition.IsNull)
                         throw new NotSupportedException($"类型 {spelling} 只有前向声明，不能按值使用");
 
@@ -439,8 +439,8 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
     private MappedType MapPointer(CXType pointer, TypeUsage usage, string spelling)
     {
-        CXType pointee = pointer.PointeeType;
-        CXType canonicalPointee = pointee.CanonicalType;
+        var pointee = pointer.PointeeType;
+        var canonicalPointee = pointee.CanonicalType;
 
         if (canonicalPointee.kind is CXTypeKind.CXType_FunctionProto or CXTypeKind.CXType_FunctionNoProto)
             return MapFunctionPointer(canonicalPointee, spelling);
@@ -470,7 +470,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         {
             // 记录指针。注意返回语句必须留在**同一语句块**里：插入到 switch 分支顶层会让
             // switch 的成功分支之一没有返回值（CS0161）。包装类型先行判定，但同样收敛到末尾的返回
-            CXCursor declaration = canonicalPointee.Declaration;
+            var declaration = canonicalPointee.Declaration;
             if (TryMapWrapper(declaration, usage, spelling) is { } wrapperMapped)
                 return wrapperMapped;
 
@@ -541,7 +541,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     private bool TryMapTypedef(CXType type, out string? mapped)
     {
         mapped = null;
-        CXType current = type;
+        var current = type;
         for (int guard = 0; guard is < 64; guard++)
         {
             switch (current.kind)
@@ -554,7 +554,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
                     break;
                 case CXTypeKind.CXType_Typedef:
                     {
-                        CXCursor declaration = current.Declaration;
+                        var declaration = current.Declaration;
                         if (declaration.IsNull)
                         {
                             current = current.CanonicalType;
@@ -592,7 +592,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
                     continue;
                 case CXTypeKind.CXType_Typedef:
                     {
-                        CXCursor declaration = type.Declaration;
+                        var declaration = type.Declaration;
                         if (declaration.IsNull)
                             return type.CanonicalType;
 
@@ -662,7 +662,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         if (!declaration.IsAnonymous && spelling.Length is not 0)
             return spelling;
 
-        CXCursor typedef = declaration.TypedefNameForAnonDecl;
+        var typedef = declaration.TypedefNameForAnonDecl;
         return typedef.IsNull
             ? $"anonymous_{++_anonymousCounter}"
             : typedef.Spelling.ToString();
@@ -670,7 +670,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
     private string EnsureTypeName(CXType type)
     {
-        CXType shape = Unwrap(type);
+        var shape = Unwrap(type);
         return shape.kind switch
         {
             CXTypeKind.CXType_Record => EnsureRecordName(shape.Declaration),
@@ -710,7 +710,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     {
         uint key = KeyOf(declaration);
 
-        if (_typeStates.TryGetValue(key, out TypeState? existing))
+        if (_typeStates.TryGetValue(key, out var existing))
         {
             if (existing.Error is { } error)
                 throw new NotSupportedException(error);
@@ -722,14 +722,14 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         if (TryImportType(declaration, "Type") is { } imported)
             return imported;
 
-        CXCursor definition = declaration.Definition;
+        var definition = declaration.Definition;
         if (definition.IsNull)
         {
             // 是已登记的句柄宿主：直接回已有名，不再登记类型
             // CXCursor.Definition 对未定义记录会返回「形似游标」（其 IsNull 恒为 false），
             // 未定义的记录也可能走到这里；此时重复登记会多分配一个同样式类型名
             // （Xxx、XxxType、XxxTypeType…），因此必须先按句柄宿主表压制
-            if (_handleHosts.TryGetValue(key, out HostInfo? knownHandle))
+            if (_handleHosts.TryGetValue(key, out var knownHandle))
                 return knownHandle.Name;
 
             // 由子类登记的包装类型（例如 Qt 的信号连接句柄）已在识别阶段写好了骨架。
@@ -769,7 +769,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     private string EnsureEnumName(CXCursor declaration)
     {
         uint key = KeyOf(declaration);
-        if (_typeStates.TryGetValue(key, out TypeState? existing))
+        if (_typeStates.TryGetValue(key, out var existing))
         {
             if (existing.Error is { } error)
                 throw new NotSupportedException(error);
@@ -781,7 +781,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         if (TryImportType(declaration, "Type") is { } imported)
             return imported;
 
-        CXCursor definition = declaration.Definition;
+        var definition = declaration.Definition;
         if (definition.IsNull)
             throw new NotSupportedException($"枚举 {declaration.Spelling} 没有完整定义");
 
@@ -815,7 +815,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     private string EnsureAnonymousEnumName(CXCursor declaration)
     {
         uint key = KeyOf(declaration);
-        if (_typeStates.TryGetValue(key, out TypeState? existing))
+        if (_typeStates.TryGetValue(key, out var existing))
         {
             if (existing.Error is { } error)
                 throw new NotSupportedException(error);
@@ -1030,7 +1030,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         if (name.Length is 0)
             return "_";
 
-        using StringWriter writer = CreateWriter();
+        using var writer = CreateWriter();
         if (char.IsDigit(name[0]))
             writer.Write('_');
 
@@ -1069,7 +1069,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
         for (int i = 0; i < definition.NumFields; i++)
         {
-            CXCursor field = definition.GetField((uint)i);
+            var field = definition.GetField((uint)i);
             index++;
             long offset = field.OffsetOfField / 8;
             string nativeFieldName = field.Spelling.ToString();
@@ -1092,7 +1092,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
                 continue;
             }
 
-            CXType fieldShape = Unwrap(field.Type);
+            var fieldShape = Unwrap(field.Type);
             if (fieldShape.kind is CXTypeKind.CXType_IncompleteArray)
             {
                 members.Add($"    // 柔性数组字段 {nativeFieldName} 长度不固定，已跳过");
@@ -1124,7 +1124,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             rawType = $"{keyword} {nativeName}";
         }
 
-        using StringWriter writer = CreateWriter();
+        using var writer = CreateWriter();
         writer.WriteLine("/// <summary>");
         writer.Write("/// 原生类型：<c>");
         writer.Write(XmlEscape(rawType));
@@ -1164,7 +1164,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         string? disconnectFunctionName,
         bool keepsCallbackContext = false)
     {
-        using StringWriter writer = CreateWriter();
+        using var writer = CreateWriter();
         writer.WriteLine("/// <summary>");
         writer.Write("/// 原生类型：<c>");
         writer.Write(XmlEscape((nativeName.Length is 0 ? name : nativeName) + "*"));
@@ -1268,7 +1268,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
     private string MapFieldType(CXType type, string owner, string fieldName)
     {
-        CXType shape = Unwrap(type);
+        var shape = Unwrap(type);
         if (shape.kind is CXTypeKind.CXType_ConstantArray)
         {
             long count = shape.NumElements;
@@ -1279,7 +1279,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             // 多维数组的元素本身也是定长数组，需要继续生成嵌套的缓冲区类型
             string element = MapFieldType(shape.ArrayElementType, bufferName, "Element");
 
-            using StringWriter writer = CreateWriter();
+            using var writer = CreateWriter();
             writer.WriteLine("/// <summary>");
             writer.Write("/// 定长数组缓冲区：<c>");
             writer.Write(XmlEscape(shape.Spelling.ToString()));
@@ -1321,14 +1321,14 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
     private string EmitEnum(CXCursor definition, string name)
     {
-        CXType underlying = definition.EnumDecl_IntegerType;
+        var underlying = definition.EnumDecl_IntegerType;
         string underlyingName = EnumUnderlyingType(underlying);
         bool unsigned = underlying.IsUnsigned;
 
-        using StringWriter members = CreateWriter();
+        using var members = CreateWriter();
         for (int i = 0; i < definition.NumEnumerators; i++)
         {
-            CXCursor constant = definition.GetEnumerator((uint)i);
+            var constant = definition.GetEnumerator((uint)i);
             string value = unsigned
                 ? constant.EnumConstantDeclUnsignedValue.ToString(CultureInfo.InvariantCulture)
                 : constant.EnumConstantDeclValue.ToString(CultureInfo.InvariantCulture);
@@ -1339,7 +1339,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             members.WriteLine(",");
         }
 
-        using StringWriter writer = CreateWriter();
+        using var writer = CreateWriter();
         writer.WriteLine("/// <summary>");
         writer.Write("/// 原生类型：<c>");
         writer.Write(XmlEscape(definition.Type.Spelling.ToString()));
@@ -1362,14 +1362,14 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// </summary>
     private string EmitAnonymousEnum(CXCursor definition, string name, string prefix)
     {
-        CXType underlying = definition.EnumDecl_IntegerType;
+        var underlying = definition.EnumDecl_IntegerType;
         bool unsigned = underlying.IsUnsigned;
         string underlyingName = EnumUnderlyingType(underlying);
 
-        using StringWriter members = CreateWriter();
+        using var members = CreateWriter();
         for (int i = 0; i < definition.NumEnumerators; i++)
         {
-            CXCursor constant = definition.GetEnumerator((uint)i);
+            var constant = definition.GetEnumerator((uint)i);
             string nativeName = constant.Spelling.ToString();
             // 成员名在托管理解上是「这组常量里本枚举自己那一部分」：
             // 去掉公共前缀，剩下的 SHOUTING_SNAKE_CASE 才是成员含义（LOG_ERROR → Error）
@@ -1383,7 +1383,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             members.WriteLine($"    {EscapeIdentifier(PascalCaseName(TrimPrefix(memberSuffix)))} = {value},");
         }
 
-        using StringWriter writer = CreateWriter();
+        using var writer = CreateWriter();
         writer.WriteLine("/// <summary>");
         writer.WriteLine($"/// 原生类型：<c>{XmlEscape("enum " + prefix)}</c>（匿名枚举，按枚举项公共前缀命名）。");
         writer.WriteLine("/// </summary>");
@@ -1401,7 +1401,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
     private static string EnumUnderlyingType(CXType type)
     {
-        CXType canonical = type.CanonicalType;
+        var canonical = type.CanonicalType;
         long size = canonical.SizeOf;
         bool unsigned = canonical.IsUnsigned;
         return (size, unsigned) switch
@@ -1421,17 +1421,17 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
     private void ScanHandleFunctions(IEnumerable<CXCursor> functions)
     {
-        foreach (CXCursor function in functions)
+        foreach (var function in functions)
         {
             string name = function.Spelling.ToString();
             if (name.Length is 0)
                 continue;
 
-            CXType result = function.ResultType;
+            var result = function.ResultType;
             if (result.CanonicalType.kind is CXTypeKind.CXType_Void
                 && function.NumArguments is 1
                 && LooksLikeRelease(name)
-                && TryGetOpaqueRecord(function.GetArgument(0).Type, out CXCursor releaseTarget))
+                && TryGetOpaqueRecord(function.GetArgument(0).Type, out var releaseTarget))
             {
                 _releaseFunctions.TryAdd(KeyOf(releaseTarget), name);
                 continue;
@@ -1439,10 +1439,10 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
             // 构造函数可能带参数（C++ 的 type_new(...)），因此不限定参数个数
             if (LooksLikeCreate(name)
-                && TryGetOpaqueRecord(result, out CXCursor createTarget))
+                && TryGetOpaqueRecord(result, out var createTarget))
             {
                 uint createKey = KeyOf(createTarget);
-                if (!_createFunctions.TryGetValue(createKey, out HashSet<string>? creates))
+                if (!_createFunctions.TryGetValue(createKey, out var creates))
                     _createFunctions[createKey] = creates = [with(StringComparer.Ordinal)];
 
                 creates.Add(name);
@@ -1472,11 +1472,11 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         if (type.CanonicalType.kind is not CXTypeKind.CXType_Pointer)
             return false;
 
-        CXType pointee = type.CanonicalType.PointeeType;
+        var pointee = type.CanonicalType.PointeeType;
         if (pointee.CanonicalType.kind is not CXTypeKind.CXType_Record)
             return false;
 
-        CXCursor candidate = pointee.CanonicalType.Declaration;
+        var candidate = pointee.CanonicalType.Declaration;
         if (!candidate.Definition.IsNull)
             return false;
 
@@ -1499,12 +1499,12 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         declaration = default;
         undefined = false;
 
-        CXType shape = ClangCollector.UnwrapType(type);
+        var shape = ClangCollector.UnwrapType(type);
         if (shape.kind is not CXTypeKind.CXType_Pointer)
             return false;
 
-        CXType pointee = ClangCollector.UnwrapType(shape.PointeeType);
-        CXCursor candidate = pointee.kind switch
+        var pointee = ClangCollector.UnwrapType(shape.PointeeType);
+        var candidate = pointee.kind switch
         {
             CXTypeKind.CXType_Record => pointee.Declaration,
             // 未见定义的记录在 clang 里常常是 elaborated 类型（拼写就是记录名）
@@ -1515,7 +1515,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         if (candidate.IsNull)
             return false;
 
-        CXCursor definition = candidate.Definition;
+        var definition = candidate.Definition;
         declaration = candidate;
         undefined = definition.CanonicalCursor.Hash == candidate.CanonicalCursor.Hash;
         return true;
@@ -1541,7 +1541,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
     private bool IsCreateFunctionOf(uint handleKey)
         => _currentFunction is not null
-            && _createFunctions.TryGetValue(handleKey, out HashSet<string>? creates)
+            && _createFunctions.TryGetValue(handleKey, out var creates)
             && creates.Contains(_currentFunction);
 
     // ---- 宿主 ----
@@ -1551,11 +1551,11 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// </summary>
     private void BuildHosts()
     {
-        foreach (HostInfo host in _handleHosts.Values)
+        foreach (var host in _handleHosts.Values)
             _hosts.Add(host);
 
         // 句柄宿主（含子类在识别阶段登记的包装类型）：登记在类型处理阶段，宿主表在这里统一收口
-        foreach ((uint key, TypeState state) in _typeStates)
+        foreach ((uint key, var state) in _typeStates)
         {
             if (_hostKinds.GetValueOrDefault(key) is not HostKind.Handle || _handleHosts.ContainsKey(key))
                 continue;
@@ -1565,7 +1565,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             _hosts.Add(host);
         }
 
-        foreach ((uint key, TypeState state) in _typeStates)
+        foreach ((uint key, var state) in _typeStates)
         {
             if (state.Error is not null || _hostKinds.GetValueOrDefault(key) is not HostKind.Struct)
                 continue;
@@ -1595,7 +1595,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         HostInfo? best = null;
         string bestPrefix = "";
 
-        foreach (HostInfo host in _hosts)
+        foreach (var host in _hosts)
         {
             foreach (string prefix in PrefixCandidates(host))
             {
@@ -1679,7 +1679,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// </remarks>
     private protected string BuildImportDeclaration(FunctionInfo info, string memberName, string access)
     {
-        using StringWriter source = CreateWriter();
+        using var source = CreateWriter();
         source.WriteLine("/// <summary>");
         source.Write("/// 原生声明：<c>");
         source.Write(XmlEscape(NativeSignature(info.Cursor, info.NativeName, info.IsVariadic)));
@@ -1711,7 +1711,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// </summary>
     private protected FunctionInfo? FunctionNamed(string nativeName)
     {
-        foreach (FunctionInfo function in _functions)
+        foreach (var function in _functions)
         {
             if (function.NativeName == nativeName)
                 return function;
@@ -1758,7 +1758,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// </summary>
     private protected static string PointeeName(CXType type)
     {
-        CXType shape = ClangCollector.UnwrapType(type);
+        var shape = ClangCollector.UnwrapType(type);
         return shape.kind is CXTypeKind.CXType_Pointer
             ? ClangCollector.UnwrapType(shape.PointeeType).Spelling.ToString()
             : "";
@@ -1793,7 +1793,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// </summary>
     private protected IEnumerable<(uint Key, string HandleName, string NativeName)> WrapperTypes()
     {
-        foreach ((uint key, TypeState state) in _typeStates)
+        foreach ((uint key, var state) in _typeStates)
         {
             if (_hostKinds.GetValueOrDefault(key) is HostKind.Handle)
                 yield return (key, state.Name, _nativeSpellings.GetValueOrDefault(key, ""));
@@ -1839,7 +1839,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
     private void AnalyzeFunctions(IEnumerable<CXCursor> functions)
     {
-        foreach (CXCursor cursor in functions)
+        foreach (var cursor in functions)
         {
             // 调用方接管的符号：不产出导入与封装，由手写代码自行维护。
             // 类型在 CollectTypes 阶段已经收集，因此这些签名里的结构体照常生成。
@@ -1918,7 +1918,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// </summary>
     private WrapFunction BuildWrapFunction(FunctionInfo info)
     {
-        WrapSpanReturn? spanReturn = TryBuildSpanReturn(info);
+        var spanReturn = TryBuildSpanReturn(info);
         return new WrapFunction
         {
             ImportName = info.ImportName,
@@ -1948,7 +1948,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         if (info.Parameters.Count is not 1 || info.Return.Type.EndsWith('*') is false)
             return null;
 
-        ParameterInfo lengthParameter = info.Parameters[0];
+        var lengthParameter = info.Parameters[0];
         if (!IsLengthPointer(lengthParameter.NativeType))
             return null;
 
@@ -2002,7 +2002,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         if (spelling is "size_t" or "ssize_t" or "uintptr_t" or "intptr_t" or "ptrdiff_t")
             return true;
 
-        CXType shape = Unwrap(nativeType);
+        var shape = Unwrap(nativeType);
         return shape.SizeOf == IntPtr.Size
             && shape.kind is CXTypeKind.CXType_Int
                 or CXTypeKind.CXType_UInt
@@ -2016,7 +2016,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
     private static bool IsLengthPointer(CXType nativeType)
     {
-        CXType canonical = nativeType.CanonicalType;
+        var canonical = nativeType.CanonicalType;
         return canonical.kind is CXTypeKind.CXType_Pointer
             && IsSizeParameter(canonical.PointeeType);
     }
@@ -2026,7 +2026,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// </summary>
     private static bool IsElementPointer(ParameterInfo parameter)
     {
-        CXType canonical = parameter.NativeType.CanonicalType;
+        var canonical = parameter.NativeType.CanonicalType;
         if (canonical.kind is not CXTypeKind.CXType_Pointer)
             return false;
 
@@ -2035,7 +2035,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
         // 泛型类型实参只能是值类型：指针、函数原型、数组等元素类型不能折叠成 Span，
         // 否则 const char ** 会生成非法的 System.Span<byte*>
-        CXType pointee = Unwrap(canonical.PointeeType);
+        var pointee = Unwrap(canonical.PointeeType);
         return pointee.kind is not (CXTypeKind.CXType_Void
             or CXTypeKind.CXType_FunctionProto
             or CXTypeKind.CXType_FunctionNoProto
@@ -2054,14 +2054,14 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         if (TryBuildSpanReturn(info) is not null)
             yield break;
 
-        Dictionary<int, int> pointerToLength = ArrayPairs(info.Parameters);
+        var pointerToLength = ArrayPairs(info.Parameters);
         HashSet<int> consumed = [.. pointerToLength.Values];
         for (int i = 0; i < info.Parameters.Count; i++)
         {
             if (consumed.Contains(i))
                 continue;
 
-            ParameterInfo parameter = info.Parameters[i];
+            var parameter = info.Parameters[i];
             if (pointerToLength.ContainsKey(i))
             {
                 bool readOnly = parameter.NativeType.CanonicalType.PointeeType.IsConstQualified;
@@ -2085,7 +2085,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             yield break;
         }
 
-        Dictionary<int, int> pointerToLength = ArrayPairs(info.Parameters);
+        var pointerToLength = ArrayPairs(info.Parameters);
         Dictionary<int, int> lengthToPointer = [];
         foreach ((int pointerIndex, int lengthIndex) in pointerToLength)
             lengthToPointer[lengthIndex] = pointerIndex;
@@ -2115,10 +2115,10 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// </summary>
     private static IEnumerable<WrapFixedPointer> BuildFixedPointers(FunctionInfo info)
     {
-        Dictionary<int, int> pointerToLength = ArrayPairs(info.Parameters);
+        var pointerToLength = ArrayPairs(info.Parameters);
         foreach ((int pointerIndex, int lengthIndex) in pointerToLength)
         {
-            ParameterInfo pointer = info.Parameters[pointerIndex];
+            var pointer = info.Parameters[pointerIndex];
             string elementType = ElementTypeOf(pointer);
             yield return new WrapFixedPointer(elementType, $"pointer{pointerIndex}", pointer.Name);
             _ = lengthIndex;
@@ -2160,7 +2160,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// </summary>
     private void AnalyzeConstants(IEnumerable<CXCursor> constants)
     {
-        foreach (CXCursor cursor in constants)
+        foreach (var cursor in constants)
         {
             if (!_constantNames.Add(cursor.Spelling.ToString()))
                 continue;
@@ -2189,7 +2189,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
         if (cursor.kind is CXCursorKind.CXCursor_EnumConstantDecl)
         {
-            CXCursor enumDecl = cursor.SemanticParent;
+            var enumDecl = cursor.SemanticParent;
             if (enumDecl.IsAnonymous && enumDecl.TypedefNameForAnonDecl.IsNull)
             {
                 // 匿名枚举整组合成一个具名枚举类型，枚举项本身就是它的成员，
@@ -2199,7 +2199,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             }
         }
 
-        HostInfo host = ResolveHost(name, out string remainder);
+        var host = ResolveHost(name, out string remainder);
         string trimmed = TrimPrefix(name);
         string memberName = EscapeIdentifier((remainder.Length is 0 ? trimmed : remainder).Pascalize());
 
@@ -2214,14 +2214,14 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// </summary>
     private (string ManagedType, string Literal) EnumConstantValue(CXCursor cursor)
     {
-        CXCursor enumDecl = cursor.SemanticParent;
+        var enumDecl = cursor.SemanticParent;
         if (enumDecl.IsAnonymous && enumDecl.TypedefNameForAnonDecl.IsNull)
         {
             // AnalyzeConstant 已把这些枚举项分流给匿名枚举的合成类型，这里只是兜底
             throw new NotSupportedException("匿名枚举项应通过匿名枚举的合成类型处理");
         }
 
-        CXType underlying = enumDecl.EnumDecl_IntegerType;
+        var underlying = enumDecl.EnumDecl_IntegerType;
         bool unsigned = IsUnsignedKind(underlying.CanonicalType.kind);
         string enumName = EnsureEnumName(enumDecl);
 
@@ -2257,8 +2257,8 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         if (maybeValue is null)
             throw new NotSupportedException("无法在编译期求值");
 
-        CXEvalResult value = maybeValue.Value;
-        CXType shape = UnwrapStatic(cursor.Type);
+        var value = maybeValue.Value;
+        var shape = UnwrapStatic(cursor.Type);
         switch (value.Kind)
         {
             case CXEvalResultKind.CXEval_Float:
@@ -2370,7 +2370,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
     private static string ConstantStringLiteral(string value)
     {
-        using StringWriter writer = CreateWriter();
+        using var writer = CreateWriter();
         writer.Write('"');
         foreach (char character in value)
             writer.Write(EscapeChar(character));
@@ -2392,7 +2392,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
     private static string EmitConstant(ConstantInfo info)
     {
-        using StringWriter writer = CreateWriter();
+        using var writer = CreateWriter();
         writer.WriteLine("/// <summary>");
         writer.Write("/// 原生常量：<c>");
         writer.Write(XmlEscape(info.NativeName));
@@ -2429,7 +2429,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         _currentFunction = name;
         try
         {
-            HostInfo? handleHost = ResolveHandleHost(name);
+            var handleHost = ResolveHandleHost(name);
             HostInfo host;
             string remainder;
             bool isCreate = false;
@@ -2441,10 +2441,10 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             {
                 host = handleHost;
                 remainder = logicalName;
-                isCreate = _createFunctions.TryGetValue(handleHost.Key, out HashSet<string>? createNames) && createNames.Contains(name);
+                isCreate = _createFunctions.TryGetValue(handleHost.Key, out var createNames) && createNames.Contains(name);
             }
 
-            CXCursor function = cursor;
+            var function = cursor;
             FunctionInfo info = new(function, name, TrimPrefix(logicalName), host, remainder, handleHost is not null)
             {
                 CallConv = function.Type.FunctionTypeCallingConv switch
@@ -2458,7 +2458,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
                 IsCreateAssociate = isCreate,
             };
 
-            MappedType returnType = MapType(function.ResultType, TypeUsage.Return);
+            var returnType = MapType(function.ResultType, TypeUsage.Return);
             (string returnComment, string[] returnAttributes) = DescribeNativeType(returnType, function.ResultType);
             info.Return = returnType;
             info.ReturnComment = returnComment;
@@ -2469,10 +2469,10 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
             if (info.SelfIndex >= 0)
             {
-                CXCursor self = function.GetArgument((uint)info.SelfIndex);
+                var self = function.GetArgument((uint)info.SelfIndex);
                 // 结构体 self 需要原生指针（fixed 取地址），句柄 self 使用 SafeHandle 封送
-                TypeUsage selfUsage = host.Kind is HostKind.Struct ? TypeUsage.Nested : TypeUsage.Parameter;
-                MappedType selfMapped = MapType(self.Type, selfUsage);
+                var selfUsage = host.Kind is HostKind.Struct ? TypeUsage.Nested : TypeUsage.Parameter;
+                var selfMapped = MapType(self.Type, selfUsage);
                 string selfName = self.Spelling.ToString() is { Length: > 0 } spelling ? EscapeIdentifier(spelling) : "self";
                 info.Self = new(selfName, selfMapped, "", [.. selfMapped.Attributes], self.Type);
             }
@@ -2482,11 +2482,11 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
                 if (i == info.SelfIndex)
                     continue;
 
-                CXCursor argument = function.GetArgument((uint)i);
+                var argument = function.GetArgument((uint)i);
                 string argumentName = argument.Spelling.ToString() is { Length: > 0 } spelling
                     ? EscapeIdentifier(spelling)
                     : $"arg{i}";
-                MappedType mapped = MapType(argument.Type, TypeUsage.Parameter);
+                var mapped = MapType(argument.Type, TypeUsage.Parameter);
                 (string comment, string[] attributes) = DescribeNativeType(mapped, argument.Type);
                 info.Parameters.Add(new ParameterInfo(argumentName, mapped, comment, attributes, argument.Type));
             }
@@ -2510,7 +2510,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// </summary>
     private HostInfo? ResolveHandleHost(string functionName)
     {
-        foreach ((uint key, HashSet<string> creates) in _createFunctions)
+        foreach ((uint key, var creates) in _createFunctions)
         {
             if (creates.Contains(functionName))
                 return _handleHosts.GetValueOrDefault(key);
@@ -2530,11 +2530,11 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         if (host.Kind is not (HostKind.Struct or HostKind.Handle) || cursor.NumArguments is 0)
             return -1;
 
-        CXType canonical = cursor.GetArgument(0).Type.CanonicalType;
+        var canonical = cursor.GetArgument(0).Type.CanonicalType;
         if (canonical.kind is not CXTypeKind.CXType_Pointer)
             return -1;
 
-        CXType pointee = canonical.PointeeType.CanonicalType;
+        var pointee = canonical.PointeeType.CanonicalType;
         if (pointee.kind is not CXTypeKind.CXType_Record)
             return -1;
 
@@ -2653,7 +2653,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         }
 
         // 名字已被占用：只有「同样是方法且签名不同」才能当重载
-        if (_methodSignatures.TryGetValue(key, out List<string>? signatures) && signatures.Contains(signature) is false)
+        if (_methodSignatures.TryGetValue(key, out var signatures) && signatures.Contains(signature) is false)
         {
             signatures.Add(signature);
             return name;
@@ -2708,7 +2708,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// </remarks>
     private bool AddConstructorSignature(HostInfo host, string signature)
     {
-        if (!_constructorSignatures.TryGetValue(host.Name, out List<string>? signatures))
+        if (!_constructorSignatures.TryGetValue(host.Name, out var signatures))
             _constructorSignatures[host.Name] = signatures = ["nint, bool", ""];
 
         if (signatures.Contains(signature))
@@ -2816,13 +2816,13 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     private void AddAccessor(FunctionInfo info)
     {
         (HostInfo Host, string Candidate, bool IsInstance) key = (info.Host, info.PropertyName!, info.IsInstance);
-        if (!_propertyLookup.TryGetValue(key, out List<PropertyDraft>? drafts))
+        if (!_propertyLookup.TryGetValue(key, out var drafts))
         {
             drafts = [];
             _propertyLookup.Add(key, drafts);
         }
 
-        foreach (PropertyDraft existing in drafts)
+        foreach (var existing in drafts)
         {
             if (!CanAttach(existing, info))
                 continue;
@@ -2861,7 +2861,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
     private void EmitProperties()
     {
-        foreach (PropertyDraft draft in _propertyDrafts
+        foreach (var draft in _propertyDrafts
                      .OrderBy(draft => draft.Host.Name, StringComparer.Ordinal)
                      .ThenBy(draft => draft.Name, StringComparer.Ordinal))
         {
@@ -2945,7 +2945,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     {
         info.MemberName = AllocateMemberName(info.Host, "Create");
 
-        using StringWriter writer = CreateWriter();
+        using var writer = CreateWriter();
         writer.WriteLine("/// <summary>");
         writer.WriteLine($"/// 调用原生 <c>{XmlEscape(info.NativeName)}</c> 创建并接管一个新句柄。");
         writer.WriteLine("/// </summary>");
@@ -2969,12 +2969,12 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// </summary>
     private static string BuildHandleConstructor(FunctionInfo info)
     {
-        using StringWriter writer = CreateWriter();
+        using var writer = CreateWriter();
         writer.WriteLine("/// <summary>");
         writer.WriteLine($"/// 调用原生 <c>{XmlEscape(info.NativeName)}</c> 创建一个新句柄。");
         writer.WriteLine("/// </summary>");
         // 每个形参都要有 <param>：只标注 ownsHandle 会触发 CS1573（其余参数缺少标记）
-        foreach (ParameterInfo parameter in info.Parameters)
+        foreach (var parameter in info.Parameters)
         {
             string docName = parameter.Name.StartsWith('@') ? parameter.Name[1..] : parameter.Name;
             writer.WriteLine($"/// <param name=\"{docName}\">原生参数：<c>{XmlEscape(parameter.NativeType.Spelling.ToString())}</c>。</param>");
@@ -2986,7 +2986,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         writer.Write('(');
 
         List<string> parameters = [];
-        foreach (ParameterInfo parameter in info.Parameters)
+        foreach (var parameter in info.Parameters)
             parameters.Add($"{parameter.Mapped.Type} {parameter.Name}");
 
         // 所有权语义是对外可见的选择：默认接管（与无参 create 生成的 Create() 一致），
@@ -3014,7 +3014,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
 
 
-        using StringWriter source = CreateWriter();
+        using var source = CreateWriter();
         source.WriteLine("/// <summary>");
         source.Write("/// 原生声明：<c>");
         source.Write(XmlEscape(NativeSignature(info.Cursor, info.NativeName, info.IsVariadic)));
@@ -3075,7 +3075,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// </remarks>
     private string BuildRawPointerImport(FunctionInfo info)
     {
-        using StringWriter source = CreateWriter();
+        using var source = CreateWriter();
         source.WriteLine("/// <summary>");
         source.Write("/// 原生声明（返回原始指针，不经过 SafeHandle 封送）：<c>");
         source.Write(XmlEscape(NativeSignature(info.Cursor, info.NativeName, info.IsVariadic)));
@@ -3108,7 +3108,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
                 ? self.Comment + "nint " + self.Name
                 : FormatParameter(self));
 
-        foreach (ParameterInfo parameter in info.Parameters)
+        foreach (var parameter in info.Parameters)
             parts.Add(rawPointerParameters && parameter.NativeType.CanonicalType.kind is CXTypeKind.CXType_Pointer
                 ? parameter.Comment + "nint " + parameter.Name
                 : FormatParameter(parameter));
@@ -3124,7 +3124,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// </summary>
     private static string FormatParameter(ParameterInfo parameter, bool includeAttributes, bool includeNativeComment)
     {
-        using StringWriter writer = CreateWriter();
+        using var writer = CreateWriter();
         if (includeAttributes)
         {
             foreach (string attribute in parameter.Attributes)
@@ -3209,7 +3209,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             WriteFile(options.TypeDefinitionOutput, name + ".g.d.cs", header + Normalize(source) + "\r\n");
 
         // 阶段 2 写导入，阶段 3 交由 CSharpWrapGenerator 写托管封装，常量另起文件
-        foreach (HostInfo host in EnumerateHosts())
+        foreach (var host in EnumerateHosts())
         {
             WriteParts(options.NativeMethodOutput, host, ".g.n.", header, host.Imports);
             WriteConstantParts(host, header);
@@ -3260,7 +3260,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
     private IEnumerable<HostInfo> EnumerateHosts()
     {
-        foreach (HostInfo host in _hosts.OrderBy(host => host.Name, StringComparer.Ordinal))
+        foreach (var host in _hosts.OrderBy(host => host.Name, StringComparer.Ordinal))
             yield return host;
 
         if (_nativeMethodsHost is not null)
@@ -3281,7 +3281,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         for (int offset = 0; offset < members.Count; offset += options.MethodsPerFile)
         {
             part++;
-            using StringWriter file = CreateWriter();
+            using var file = CreateWriter();
             file.Write(header);
             file.WriteLine(PartialDeclaration(host));
             file.WriteLine("{");
@@ -3317,7 +3317,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
     private string Header()
     {
-        using StringWriter writer = CreateWriter();
+        using var writer = CreateWriter();
         writer.WriteLine("// <auto-generated>");
         writer.WriteLine("//   This code was generated by OBSharp.Interop.NativeBindGenerator.");
         writer.WriteLine("//   DO NOT MODIFY IT MANUALLY.");
@@ -3344,7 +3344,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     private static void CleanOutputDirectory(DirectoryInfo directory)
     {
         Directory.CreateDirectory(directory.FullName);
-        foreach (FileInfo file in directory.EnumerateFiles("*.cs", SearchOption.TopDirectoryOnly))
+        foreach (var file in directory.EnumerateFiles("*.cs", SearchOption.TopDirectoryOnly))
         {
             if (file.Name.Contains(".g.", StringComparison.Ordinal))
                 file.Delete();

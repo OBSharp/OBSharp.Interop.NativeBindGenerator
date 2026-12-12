@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace OBSharp.Interop.NativeBindGenerator;
+namespace OBSharp.Interop.NativeBindGenerator.Cpp;
 
 /// <summary>
 /// <see cref="Cpp.CppShimGenerator"/> 使用的 native 侧转换工具（<c>cpp_shim_marshal.hpp</c>）。
@@ -31,9 +31,8 @@ internal static class CppShimMarshal
     /// <exception cref="InvalidOperationException">程序集中缺少嵌入式头文件资源。</exception>
     public static string ReadSource()
     {
-        using Stream? stream = typeof(CppShimMarshal).Assembly.GetManifestResourceStream(ResourceName);
-        if (stream is null)
-            throw new InvalidOperationException($"程序集中缺少嵌入资源 {ResourceName}");
+        using var stream = typeof(CppShimMarshal).Assembly.GetManifestResourceStream(ResourceName)
+            ?? throw new InvalidOperationException($"程序集中缺少嵌入资源 {ResourceName}");
 
         using StreamReader reader = new(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: false);
         return reader.ReadToEnd();

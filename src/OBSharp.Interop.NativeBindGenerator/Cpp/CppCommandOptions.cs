@@ -1,6 +1,7 @@
 using System.CommandLine;
 
 using OBSharp.Interop.NativeBindGenerator.C;
+
 using static OBSharp.Interop.NativeBindGenerator.C.CCommandOptions;
 
 namespace OBSharp.Interop.NativeBindGenerator.Cpp;

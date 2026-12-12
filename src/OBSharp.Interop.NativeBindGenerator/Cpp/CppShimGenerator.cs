@@ -74,7 +74,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     public static List<CXCursor> CollectTopLevel(CXTranslationUnit unit)
     {
         DeclarationCollector collector = new();
-        GCHandle handle = GCHandle.Alloc(collector);
+        var handle = GCHandle.Alloc(collector);
         try
         {
             unsafe
@@ -120,7 +120,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </summary>
     public virtual void DiscoverTypes(IEnumerable<CXCursor> declarations)
     {
-        foreach (CXCursor declaration in declarations)
+        foreach (var declaration in declarations)
         {
             if (IsRecordDeclaration(declaration) is false)
                 continue;
@@ -130,7 +130,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
 
         // 字段中出现的类型可能没有出现在顶层声明里（例如内联定义的嵌套结构）
         List<ShimTypeInfo> pending = [.. Types];
-        foreach (ShimTypeInfo type in pending)
+        foreach (var type in pending)
             EnsureFieldDependencies(type);
 
         Types.Sort((left, right) => string.CompareOrdinal(left.CppName, right.CppName));
@@ -200,11 +200,11 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </remarks>
     private static bool HasIncompleteTemplateArgument(CXType type)
     {
-        CXType canonical = Canonical(type);
+        var canonical = Canonical(type);
         int count = canonical.NumTemplateArguments;
         for (int i = 0; i < count; i++)
         {
-            CXType argument = Canonical(canonical.GetTemplateArgument((uint)i).AsType);
+            var argument = Canonical(canonical.GetTemplateArgument((uint)i).AsType);
 
             if (argument.kind is CXTypeKind.CXType_Record
                 && argument.Declaration.Definition.IsNull)
@@ -259,14 +259,14 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </remarks>
     private static bool IsIncompleteValueRecord(CXType type)
     {
-        CXType shape = Canonical(type);
+        var shape = Canonical(type);
         if (shape.kind is not CXTypeKind.CXType_Record)
             return false;
 
         if (shape.NumTemplateArguments > 0)
             return false;
 
-        CXCursor declaration = shape.Declaration;
+        var declaration = shape.Declaration;
         if (declaration.Definition.IsNull is false)
             return false;
 
@@ -278,7 +278,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </summary>
     private static bool IsNestedInTemplateInstance(CXCursor declaration)
     {
-        for (CXCursor parent = declaration.SemanticParent; parent.IsNull is false; parent = parent.SemanticParent)
+        for (var parent = declaration.SemanticParent; parent.IsNull is false; parent = parent.SemanticParent)
         {
             if (parent.Type.NumTemplateArguments > 0)
                 return true;
@@ -332,7 +332,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
             return true;
 
         // 模板实例必须能给出带参数列表的拼写；只有裸模板名说明没有实例化信息
-        CXType type = declaration.Type;
+        var type = declaration.Type;
         string spelling = type.Spelling.ToString();
         if (spelling.Contains('<', StringComparison.Ordinal))
             return false;
@@ -342,7 +342,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
             return false;
 
         // 语义父级是模板声明，说明它是模板里的嵌套声明
-        CXCursor parent = declaration.SemanticParent;
+        var parent = declaration.SemanticParent;
         while (!parent.IsNull && parent.kind is not CXCursorKind.CXCursor_TranslationUnit)
         {
             if (parent.kind is CXCursorKind.CXCursor_ClassTemplate
@@ -356,7 +356,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
 
         // 到这里仍无法证明它是模板：普通类型（非模板、非实例化）必须放行，
         // 否则会把所有正常类都判成模板、导致导出全灭。只有能确认「与模板关联且无参数列表」时才拒绝
-        CXCursor specialized = declaration.SpecializedCursorTemplate;
+        var specialized = declaration.SpecializedCursorTemplate;
         if (specialized.IsNull)
             return false;
 
@@ -373,7 +373,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         int count = declaration.NumChildren;
         for (int i = 0; i < count; i++)
         {
-            CXCursor child = declaration.GetChild((uint)i);
+            var child = declaration.GetChild((uint)i);
             if (child.kind is CXCursorKind.CXCursor_TemplateTypeParameter
                 or CXCursorKind.CXCursor_TemplateTemplateParameter
                 or CXCursorKind.CXCursor_NonTypeTemplateParameter)
@@ -396,7 +396,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </remarks>
     private string? ResolveHandleName(CXCursor declaration)
     {
-        ShimTypeInfo? known = TypeByKey.GetValueOrDefault(KeyOf(declaration));
+        var known = TypeByKey.GetValueOrDefault(KeyOf(declaration));
         if (known is not null)
             return known.HandleName;
 
@@ -432,7 +432,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
 
     private void EnsureFieldDependencies(ShimTypeInfo type)
     {
-        CXCursor definition = type.Declaration.Definition;
+        var definition = type.Declaration.Definition;
         if (definition.IsNull)
             return;
 
@@ -446,7 +446,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         if (depth > 4)
             return;
 
-        CXType canonical = Canonical(type);
+        var canonical = Canonical(type);
         switch (canonical.kind)
         {
             case CXTypeKind.CXType_Record:
@@ -485,7 +485,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </summary>
     protected static CXType Canonical(CXType type)
     {
-        CXType current = type;
+        var current = type;
         for (int guard = 0; guard < 64; guard++)
         {
             switch (current.kind)
@@ -498,7 +498,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
                     break;
                 case CXTypeKind.CXType_Typedef:
                     {
-                        CXCursor declaration = current.Declaration;
+                        var declaration = current.Declaration;
                         if (declaration.IsNull)
                             return current.CanonicalType;
 
@@ -508,7 +508,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
                 case CXTypeKind.CXType_Unexposed:
                 case (CXTypeKind)177: // CXType_Paren
                     {
-                        CXType inner = current.CanonicalType;
+                        var inner = current.CanonicalType;
                         if (inner == current)
                             return current;
 
@@ -527,7 +527,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
 
     public virtual void DiscoverMembers(IEnumerable<CXCursor> declarations)
     {
-        foreach (ShimTypeInfo type in Types)
+        foreach (var type in Types)
         {
             // 构造函数 -> type_new，析构函数 -> type_finalize，其余成员函数 -> type_method
             AppendConstructors(type);
@@ -535,7 +535,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
             AppendFinalizer(type);
         }
 
-        foreach (CXCursor declaration in declarations)
+        foreach (var declaration in declarations)
         {
             if (declaration.kind is not CXCursorKind.CXCursor_FunctionDecl)
                 continue;
@@ -549,7 +549,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
 
     protected virtual void AppendConstructors(ShimTypeInfo type)
     {
-        CXCursor definition = type.Declaration.Definition;
+        var definition = type.Declaration.Definition;
         if (definition.IsNull)
             return;
 
@@ -578,7 +578,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         bool hasExplicit = false;
         for (int i = 0; i < count; i++)
         {
-            CXCursor ctor = definition.GetCtor((uint)i);
+            var ctor = definition.GetCtor((uint)i);
             if (SkipMember(ctor))
                 continue;
 
@@ -630,7 +630,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         bool blocked = false;
         for (int i = 0; i < count; i++)
         {
-            CXCursor ctor = definition.GetCtor((uint)i);
+            var ctor = definition.GetCtor((uint)i);
             if (ctor.Definition.IsNull && HasExportMacro(ctor) is false)
                 blocked = true;
         }
@@ -651,7 +651,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     private static bool HasExportedMember(CXCursor definition)
     {
         DeclarationCollector collector = new();
-        GCHandle handle = GCHandle.Alloc(collector);
+        var handle = GCHandle.Alloc(collector);
         try
         {
             unsafe
@@ -708,12 +708,12 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         int baseCount = definition.NumBases;
         for (int i = 0; i < baseCount; i++)
         {
-            CXType baseType = Canonical(definition.GetBase((uint)i).Type);
+            var baseType = Canonical(definition.GetBase((uint)i).Type);
             if (baseType.kind is not CXTypeKind.CXType_Record)
                 continue;
 
-            CXCursor baseDeclaration = baseType.Declaration;
-            CXCursor baseDefinition = baseDeclaration.IsNull ? default : baseDeclaration.Definition;
+            var baseDeclaration = baseType.Declaration;
+            var baseDefinition = baseDeclaration.IsNull ? default : baseDeclaration.Definition;
             if (baseDefinition.IsNull)
                 return false;
 
@@ -737,7 +737,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         int fieldCount = definition.NumFields;
         for (int i = 0; i < fieldCount; i++)
         {
-            CXCursor field = definition.GetField((uint)i);
+            var field = definition.GetField((uint)i);
             if (!IsDefaultConstructible(field.Type))
                 return false;
         }
@@ -753,13 +753,13 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         if (depth > 4)
             return false;
 
-        CXType canonical = Canonical(type);
+        var canonical = Canonical(type);
         switch (canonical.kind)
         {
             case CXTypeKind.CXType_Record:
                 {
-                    CXCursor declaration = canonical.Declaration;
-                    CXCursor definition = declaration.Definition;
+                    var declaration = canonical.Declaration;
+                    var definition = declaration.Definition;
                     if (definition.IsNull)
                         return false;
 
@@ -808,7 +808,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         // 没有任何可用的无参构造就算不可默认构造；带参构造同理
         for (int i = 0; i < count; i++)
         {
-            CXCursor ctor = definition.GetCtor((uint)i);
+            var ctor = definition.GetCtor((uint)i);
             if (ctor.IsDeleted)
                 continue;
 
@@ -825,7 +825,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
 
     protected virtual void AppendFinalizer(ShimTypeInfo type)
     {
-        CXCursor definition = type.Declaration.Definition;
+        var definition = type.Declaration.Definition;
         if (definition.IsNull)
             return;
 
@@ -833,7 +833,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         if (IsUninstantiatedTemplate(definition) || !CanConstructDefault(definition))
             return;
 
-        CXCursor destructor = definition.Destructor;
+        var destructor = definition.Destructor;
         if (destructor.IsNull)
         {
             AddSynthetic(type, ShimRole.Finalize, type.SymbolPrefix + "_finalize");
@@ -904,14 +904,14 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
 
     protected virtual void AppendMethods(ShimTypeInfo type)
     {
-        CXCursor definition = type.Declaration.Definition;
+        var definition = type.Declaration.Definition;
         if (definition.IsNull)
             return;
 
         int count = definition.NumMethods;
         for (int i = 0; i < count; i++)
         {
-            CXCursor method = definition.GetMethod((uint)i);
+            var method = definition.GetMethod((uint)i);
 
             // 构造/析构/转换函数由各自的角色分支处理，不能作为普通方法重复导出
             if (method.kind is CXCursorKind.CXCursor_Constructor
@@ -968,7 +968,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         if (member.NumArguments is not 1)
             return false;
 
-        CXType countType = Canonical(member.GetArgument(0).Type);
+        var countType = Canonical(member.GetArgument(0).Type);
         switch (countType.kind)
         {
             case CXTypeKind.CXType_Short
@@ -988,11 +988,11 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         if (Canonical(member.ResultType).kind is not CXTypeKind.CXType_Void)
             return false;
 
-        CXType instance = type.Declaration.Type;
+        var instance = type.Declaration.Type;
         int count = instance.NumTemplateArguments;
         for (int i = 0; i < count; i++)
         {
-            CXType argument = Canonical(instance.GetTemplateArgument((uint)i).AsType);
+            var argument = Canonical(instance.GetTemplateArgument((uint)i).AsType);
             if (argument.kind is CXTypeKind.CXType_Record
                 && IsDefaultConstructible(argument) is false)
             {
@@ -1086,7 +1086,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         if (declaration.Location.IsInSystemHeader)
             return true;
 
-        declaration.Location.GetExpansionLocation(out CXFile file, out _, out _, out _);
+        declaration.Location.GetExpansionLocation(out var file, out _, out _, out _);
         string path = file.Name.ToString().Replace('\\', '/');
         if (path.Length is 0)
             return false;
@@ -1123,7 +1123,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         if (IsSystemHeaderDeclaration(declaration))
             return true;
 
-        CXCursor definition = declaration.Definition;
+        var definition = declaration.Definition;
         if (definition.IsNull)
             return false;
 
@@ -1140,7 +1140,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     private string? ComputeFrameworkRoot()
     {
         List<string[]> segments = [];
-        foreach (FileInfo header in ShimOptions.Headers)
+        foreach (var header in ShimOptions.Headers)
         {
             string? directory = Path.GetDirectoryName(Path.GetFullPath(header.FullName));
             if (directory is null)
@@ -1153,7 +1153,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
             return null;
 
         // Windows 路径比较不区分大小写，其余平台按字节比较
-        StringComparison comparison = OperatingSystem.IsWindows()
+        var comparison = OperatingSystem.IsWindows()
             ? StringComparison.OrdinalIgnoreCase
             : StringComparison.Ordinal;
         int shortest = segments.Min(segment => segment.Length);
@@ -1221,7 +1221,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </remarks>
     private static bool IsReservedIdentifierRecord(CXType type)
     {
-        CXType shape = PeelReference(Canonical(type));
+        var shape = PeelReference(Canonical(type));
         if (shape.kind is not CXTypeKind.CXType_Record)
             return false;
 
@@ -1243,29 +1243,29 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </remarks>
     private static bool HasExportMacro(CXCursor declaration)
     {
-        CXTranslationUnit unit = declaration.TranslationUnit;
+        var unit = declaration.TranslationUnit;
         // 翻译单元已释放（或未经发现阶段）时无法判定，按「有导出宏」处理，避免误删导出
         if (unit.Handle == IntPtr.Zero)
             return true;
 
-        CXSourceRange nameRange = clang.Cursor_getSpellingNameRange(declaration, 0, 0);
+        var nameRange = clang.Cursor_getSpellingNameRange(declaration, 0, 0);
         if (nameRange.IsNull)
             return false;
 
-        nameRange.Start.GetFileLocation(out CXFile file, out uint line, out _, out _);
+        nameRange.Start.GetFileLocation(out var file, out uint line, out _, out _);
         if (line is 0)
             return false;
 
-        CXSourceRange scan = clang.getRange(unit.GetLocation(file, line, 1), nameRange.Start);
+        var scan = clang.getRange(unit.GetLocation(file, line, 1), nameRange.Start);
         if (scan.IsNull)
             return false;
 
-        Span<CXToken> tokens = unit.Tokenize(scan);
+        var tokens = unit.Tokenize(scan);
         try
         {
-            foreach (CXToken token in tokens)
+            foreach (var token in tokens)
             {
-                using CXString spelling = token.GetSpelling(unit);
+                using var spelling = token.GetSpelling(unit);
                 if (ExportMacroRegex().IsMatch(spelling.CString))
                     return true;
             }
@@ -1283,7 +1283,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </summary>
     private static bool IsDefinitionExported(CXCursor declaration)
     {
-        CXCursor definition = declaration.Definition;
+        var definition = declaration.Definition;
         return definition.IsNull is false && definition.Equals(declaration) is false && HasExportMacro(definition);
     }
 
@@ -1310,7 +1310,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </remarks>
     private bool IsInlineFunction(CXCursor declaration)
     {
-        declaration.Location.GetExpansionLocation(out CXFile file, out uint line, out _, out _);
+        declaration.Location.GetExpansionLocation(out var file, out uint line, out _, out _);
         string path = file.Name.ToString();
         if (path.Length is 0 || line is 0)
             return false;
@@ -1367,7 +1367,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     {
         suffix = null;
 
-        CXCursor specialized = declaration.SpecializedCursorTemplate;
+        var specialized = declaration.SpecializedCursorTemplate;
         if (specialized.IsNull || specialized.kind is not CXCursorKind.CXCursor_FunctionTemplate)
             return true;
 
@@ -1378,7 +1378,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         List<string> arguments = [];
         for (int i = 0; i < count; i++)
         {
-            CX_TemplateArgument argument = declaration.GetTemplateArgument((uint)i);
+            var argument = declaration.GetTemplateArgument((uint)i);
             switch (argument.kind)
             {
                 case CXTemplateArgumentKind.CXTemplateArgumentKind_Integral:
@@ -1550,7 +1550,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
 
     protected virtual ShimParameterInfo BuildParameter(CXCursor argument, int index)
     {
-        CXType canonical = Canonical(argument.Type);
+        var canonical = Canonical(argument.Type);
         string name = argument.Spelling.ToString() is { Length: > 0 } spelling
             ? ToIdentifier(spelling)
             : "arg" + index.ToString(CultureInfo.InvariantCulture);
@@ -1575,18 +1575,18 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </remarks>
     private static bool IsCopyConstructible(CXType type)
     {
-        CXType shape = Canonical(type);
+        var shape = Canonical(type);
         if (shape.kind is not CXTypeKind.CXType_Record)
             return true;
 
-        CXCursor definition = shape.Declaration.Definition;
+        var definition = shape.Declaration.Definition;
         if (definition.IsNull)
             return true;
 
         int count = definition.NumCtors;
         for (int i = 0; i < count; i++)
         {
-            CXCursor ctor = definition.GetCtor((uint)i);
+            var ctor = definition.GetCtor((uint)i);
             if (ctor.CXXConstructor_IsCopyConstructor is false)
                 continue;
 
@@ -1692,7 +1692,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </summary>
     protected virtual string CppPointeeOf(CXType canonical)
     {
-        CXType pointee = Canonical(canonical.PointeeType);
+        var pointee = Canonical(canonical.PointeeType);
         string qualifier = QualifierPrefix(pointee);
         if (pointee.kind is CXTypeKind.CXType_Void)
             return qualifier + "void";
@@ -1720,7 +1720,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     private static string RecordCppName(CXType type)
     {
         string spelling = type.Spelling.ToString();
-        CXCursor declaration = type.Declaration;
+        var declaration = type.Declaration;
         string qualifiedName = declaration.IsNull ? "" : QualifiedName(declaration);
         string strippedSpelling = StripQualifiers(spelling);
         string declarationSpelling = declaration.IsNull
@@ -1788,7 +1788,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         if (depth > 8)
             return false;
 
-        CXType shape = Canonical(type);
+        var shape = Canonical(type);
         switch (shape.kind)
         {
             case CXTypeKind.CXType_Pointer:
@@ -1801,7 +1801,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
 
             case CXTypeKind.CXType_Record:
                 {
-                    CXCursor declaration = shape.Declaration;
+                    var declaration = shape.Declaration;
                     if (declaration.IsNull)
                         return true;
 
@@ -1812,7 +1812,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
                     int argumentCount = shape.NumTemplateArguments;
                     for (int i = 0; i < argumentCount; i++)
                     {
-                        CXType argument = shape.GetTemplateArgument((uint)i).AsType;
+                        var argument = shape.GetTemplateArgument((uint)i).AsType;
                         if (argument.kind is CXTypeKind.CXType_Invalid)
                             continue;
 
@@ -1827,7 +1827,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
             // 此前只判 Record，enum 落到 default 直接放行，导致它作为模板实参时漏网
             case CXTypeKind.CXType_Enum:
                 {
-                    CXCursor declaration = shape.Declaration;
+                    var declaration = shape.Declaration;
                     if (declaration.IsNull)
                         return true;
 
@@ -1851,7 +1851,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </remarks>
     private static bool IsTypeVisibleAtCursor(CXCursor declaration)
     {
-        CX_CXXAccessSpecifier own = declaration.CXXAccessSpecifier;
+        var own = declaration.CXXAccessSpecifier;
         if (own is not (CX_CXXAccessSpecifier.CX_CXXInvalidAccessSpecifier
             or CX_CXXAccessSpecifier.CX_CXXPublic))
         {
@@ -1874,7 +1874,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </remarks>
     private static bool IsNestedInPublicSection(CXCursor declaration)
     {
-        CXCursor parent = declaration.SemanticParent;
+        var parent = declaration.SemanticParent;
         if (parent.IsNull || parent.kind is CXCursorKind.CXCursor_TranslationUnit)
             return true;
 
@@ -1882,19 +1882,19 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         if (parent.kind is CXCursorKind.CXCursor_ClassTemplate
             or CXCursorKind.CXCursor_ClassTemplatePartialSpecialization)
         {
-            CXCursor owner = parent.SemanticParent;
+            var owner = parent.SemanticParent;
             if (!owner.IsNull && owner.kind is not CXCursorKind.CXCursor_TranslationUnit)
                 parent = owner;
         }
 
-        CX_CXXAccessSpecifier current = parent.kind is CXCursorKind.CXCursor_ClassDecl
+        var current = parent.kind is CXCursorKind.CXCursor_ClassDecl
             ? CX_CXXAccessSpecifier.CX_CXXPrivate
             : CX_CXXAccessSpecifier.CX_CXXPublic;
 
         int count = parent.NumChildren;
         for (int i = 0; i < count; i++)
         {
-            CXCursor child = parent.GetChild((uint)i);
+            var child = parent.GetChild((uint)i);
             if (child.kind is CXCursorKind.CXCursor_CXXAccessSpecifier)
             {
                 current = child.CXXAccessSpecifier;
@@ -1983,7 +1983,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         {
             case CXTypeKind.CXType_Pointer:
                 {
-                    CXType pointee = Canonical(canonical.PointeeType);
+                    var pointee = Canonical(canonical.PointeeType);
                     if (pointee.kind is CXTypeKind.CXType_Void)
                         return "void*";
 
@@ -2001,7 +2001,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
                 {
                     // 引用在 C 侧一律降级为指针，实现里再解引用；指针类型同样按真实句柄写，
                     // 不写 void*——否则托管侧的形参会退化成 nint，调用方还得自己转指针
-                    CXType pointee = Canonical(canonical.PointeeType);
+                    var pointee = Canonical(canonical.PointeeType);
                     if (pointee.kind is CXTypeKind.CXType_Record)
                         return HandlePointerOrNull(pointee.Declaration, indirect ? "**" : "*");
 
@@ -2033,7 +2033,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </remarks>
     private string? ScalarCTypeOrNull(CXType type)
     {
-        CXType canonical = Canonical(type);
+        var canonical = Canonical(type);
         if (canonical.kind is CXTypeKind.CXType_Void)
             return null;
 
@@ -2073,7 +2073,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </remarks>
     protected virtual bool IsSupportedReturn(CXType type)
     {
-        CXType canonical = Canonical(type);
+        var canonical = Canonical(type);
         if (canonical.kind is CXTypeKind.CXType_Void
             or CXTypeKind.CXType_Pointer
             or CXTypeKind.CXType_LValueReference
@@ -2092,7 +2092,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </summary>
     protected virtual string? ReturnCType(CXType resultType, string? handleFallback)
     {
-        CXType result = Canonical(resultType);
+        var result = Canonical(resultType);
         if (result.kind is CXTypeKind.CXType_Void)
             return "void";
 
@@ -2134,7 +2134,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </remarks>
     private static bool IsUnbindableValueReturn(CXType resultType)
     {
-        CXType shape = PeelReference(Canonical(resultType));
+        var shape = PeelReference(Canonical(resultType));
         return shape.kind is CXTypeKind.CXType_Record;
     }
 
@@ -2143,7 +2143,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </summary>
     protected static CXType PeelReference(CXType type)
     {
-        CXType current = type;
+        var current = type;
         for (int guard = 0; guard < 8; guard++)
         {
             if (current.kind is not (CXTypeKind.CXType_LValueReference or CXTypeKind.CXType_RValueReference))
@@ -2205,7 +2205,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         int count = definition.NumCtors;
         for (int i = 0; i < count; i++)
         {
-            CXCursor ctor = definition.GetCtor((uint)i);
+            var ctor = definition.GetCtor((uint)i);
             if (ctor.IsDeleted)
                 continue;
 
@@ -2226,8 +2226,8 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </summary>
     private static bool HasOwnSourceLocation(CXCursor definition, CXCursor ctor)
     {
-        definition.Location.GetExpansionLocation(out CXFile definitionFile, out uint definitionLine, out _, out _);
-        ctor.Location.GetExpansionLocation(out CXFile ctorFile, out uint ctorLine, out _, out _);
+        definition.Location.GetExpansionLocation(out var definitionFile, out uint definitionLine, out _, out _);
+        ctor.Location.GetExpansionLocation(out var ctorFile, out uint ctorLine, out _, out _);
         if (ctorLine is 0 || definitionLine is 0)
             return false;
 
@@ -2255,14 +2255,14 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     protected static string QualifiedName(CXCursor declaration)
     {
         List<string> parts = [];
-        CXCursor current = declaration;
+        var current = declaration;
         for (int guard = 0; guard < 16; guard++)
         {
             string spelling = current.Spelling.ToString();
             if (spelling.Length is not 0)
                 parts.Add(spelling);
 
-            CXCursor parent = current.SemanticParent;
+            var parent = current.SemanticParent;
             if (parent.IsNull || parent.kind is CXCursorKind.CXCursor_TranslationUnit)
                 break;
 
@@ -2277,7 +2277,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </summary>
     protected static string ToIdentifier(string name)
     {
-        using StringWriter writer = CreateWriter();
+        using var writer = CreateWriter();
         if (name.Length is 0)
             return "_";
 
@@ -2307,7 +2307,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         ShimLibrary? library = null;
         ShimSource? source = null;
 
-        foreach (ShimFunctionInfo function in Functions)
+        foreach (var function in Functions)
         {
             if (library is null || library.Functions.Count >= ShimOptions.MaxExportsPerLibrary)
             {
@@ -2365,7 +2365,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     private static void AssertNoLocalShadowsParameter(IEnumerable<GeneratedFile> files)
     {
         List<string> offenders = [];
-        foreach (GeneratedFile file in files)
+        foreach (var file in files)
         {
             if (file.Name.EndsWith(".cpp", StringComparison.Ordinal) is false)
                 continue;
@@ -2431,7 +2431,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </remarks>
     private static void AssertNoVoidMisuse(IEnumerable<GeneratedFile> files)
     {
-        foreach (GeneratedFile file in files)
+        foreach (var file in files)
         {
             if (file.Name.EndsWith(".cpp", StringComparison.Ordinal) is false)
                 continue;
@@ -2468,7 +2468,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </remarks>
     private static void AssertNoDuplicateConst(IEnumerable<GeneratedFile> files)
     {
-        foreach (GeneratedFile file in files)
+        foreach (var file in files)
         {
             if (file.Name.EndsWith(".cpp", StringComparison.Ordinal) is false)
                 continue;
@@ -2498,7 +2498,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     private static void AssertIdentifierSyntax(IEnumerable<GeneratedFile> files)
     {
         List<string> offenders = [];
-        foreach (GeneratedFile file in files)
+        foreach (var file in files)
         {
             foreach (Match match in EmittedSymbolRegex.Matches(file.Content))
             {
@@ -2577,7 +2577,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
             return;
 
         List<string> offenders = [];
-        foreach (GeneratedFile file in files)
+        foreach (var file in files)
         {
             if (file.Name.EndsWith(".cpp", StringComparison.Ordinal) is false)
                 continue;
@@ -2640,7 +2640,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     private HashSet<string> UninstantiatedTemplateNames()
     {
         HashSet<string> names = [with(StringComparer.Ordinal)];
-        foreach (ShimTypeInfo type in Types)
+        foreach (var type in Types)
         {
             if (IsUninstantiatedTemplateByCache(type))
                 names.Add(type.CppName);
@@ -2663,16 +2663,16 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         string pchName = ShimOptions.NativeName + ".pch.h";
         string cmakeName = ShimOptions.NativeName + ".cmake";
 
-        List<ShimLibrary> libraries = PlanLibraries();
+        var libraries = PlanLibraries();
 
         Files.Clear();
         Files.Add(new(headerName, BuildHeader()));
         Files.Add(new(pchName, BuildPch()));
         Files.Add(new(cmakeName, BuildCMake(libraries)));
 
-        foreach (ShimLibrary library in libraries)
+        foreach (var library in libraries)
         {
-            foreach (ShimSource source in library.Sources)
+            foreach (var source in library.Sources)
                 Files.Add(new(SourceFileName(library, source, libraries.Count), BuildSource(library, source)));
         }
 
@@ -2695,7 +2695,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         AssertIdentifierSyntax(Files);
 
         // 写正文，再释放嵌入的转换头文件，最后清理本轮未产出的旧产物
-        foreach (GeneratedFile file in Files)
+        foreach (var file in Files)
             WriteTextFile(Path.Combine(ShimOptions.NativeOutput.FullName, file.Name), file.Content);
 
         if (ShimOptions.WriteMarshaller)
@@ -2743,13 +2743,13 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </summary>
     protected virtual string BuildLibraryManifest(List<ShimLibrary> libraries)
     {
-        using StringWriter writer = CreateWriter();
+        using var writer = CreateWriter();
         writer.WriteLine("# 导出符号 → 所属共享库；供 CBindingGenerator 生成 LibraryImport 库名。");
         writer.WriteLine("# 每行：<库名><TAB><符号>");
         writer.WriteLine();
-        foreach (ShimLibrary library in libraries)
+        foreach (var library in libraries)
         {
-            foreach (ShimFunctionInfo function in library.Functions)
+            foreach (var function in library.Functions)
             {
                 writer.Write(library.Name);
                 writer.Write('\t');
@@ -2766,7 +2766,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// <param name="produced">本轮实际写出的文件名集合。</param>
     private void RemoveStaleOutputs(HashSet<string> produced)
     {
-        foreach (FileInfo file in ShimOptions.NativeOutput.EnumerateFiles("*", SearchOption.TopDirectoryOnly))
+        foreach (var file in ShimOptions.NativeOutput.EnumerateFiles("*", SearchOption.TopDirectoryOnly))
         {
             if (produced.Contains(file.Name))
                 continue;
@@ -2786,7 +2786,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </remarks>
     protected virtual string BuildHeader()
     {
-        using StringWriter writer = CreateWriter();
+        using var writer = CreateWriter();
         writer.WriteLine("// 由 OBSharp.Interop.NativeBindGenerator 生成：C++ 类型的 C 导出层。");
         writer.WriteLine("// 供 CBindingGenerator 按纯 C 声明生成 C# 绑定，请勿手工修改。");
         writer.WriteLine("#pragma once");
@@ -2801,7 +2801,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
 
         WriteHandleDeclarations(writer);
 
-        foreach (ShimFunctionInfo function in Functions)
+        foreach (var function in Functions)
             WriteFunctionDeclaration(writer, function);
 
         writer.WriteLine("#ifdef __cplusplus");
@@ -2822,7 +2822,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
 
         // 已登记类型先按注释分组输出，保证「原生类型 → 句柄名」的对照信息仍在，且每个名字只声明一次
         HashSet<string> written = [with(StringComparer.Ordinal)];
-        foreach (ShimTypeInfo type in Types)
+        foreach (var type in Types)
         {
             if (!written.Add(type.HandleName))
                 continue;
@@ -2843,7 +2843,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
 
     protected virtual void WriteFunctionDeclaration(StringWriter writer, ShimFunctionInfo function)
     {
-        using StringWriter line = CreateWriter();
+        using var line = CreateWriter();
 
         // 必须带导出标记，否则 DLL 不产生导出表，C# 的 LibraryImport 运行时找不到入口
         line.Write("CPP_SHIM_EXPORT ");
@@ -2871,7 +2871,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         if (function.Owner is not null && function.Role is not ShimRole.New)
             parts.Add(function.Owner.HandleName + "* self");
 
-        foreach (ShimParameterInfo parameter in function.Parameters)
+        foreach (var parameter in function.Parameters)
             parts.Add(parameter.CType!);
 
         return parts.Count is 0 ? "void" : string.Join(", ", parts);
@@ -2881,14 +2881,14 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </summary>
     protected virtual string BuildSource(ShimLibrary library, ShimSource source)
     {
-        using StringWriter writer = CreateWriter();
+        using var writer = CreateWriter();
         writer.WriteLine("// 由 OBSharp.Interop.NativeBindGenerator 生成：C++ 类型的 C 导出层实现。");
         writer.WriteLine("// 所属库：" + library.Name + "，请勿手工修改。");
         writer.WriteLine("#include \"" + ShimOptions.NativeName + ".pch.h\"");
         writer.WriteLine("#include \"" + ShimOptions.NativeName + ".h\"");
         writer.WriteLine();
 
-        foreach (ShimFunctionInfo function in source.Functions)
+        foreach (var function in source.Functions)
             WriteFunctionDefinition(writer, function);
 
         return writer.ToString();
@@ -2967,7 +2967,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     private bool IsInconsistentReturn(CXType resultType, string returnCType)
     {
         // 引用必须先剥开：Qt 大量按 QByteArray& / QAnyStringView& 返回，只判 canonical 会全部漏网
-        CXType result = PeelReference(Canonical(resultType));
+        var result = PeelReference(Canonical(resultType));
         if (result.kind is CXTypeKind.CXType_Enum or CXTypeKind.CXType_Void)
             return false;
 
@@ -3005,10 +3005,10 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
             case CXTypeKind.CXType_Pointer:
                 {
                     // 指针值可以隐式转成另一个指针，但丢 const 限定或语义完全不同的 void* 承接会产生 C2440
-                    if (cIsPointer is false)
+                    if (!cIsPointer)
                         return true;
 
-                    CXType pointee = Canonical(result.PointeeType);
+                    var pointee = Canonical(result.PointeeType);
                     bool cppConst = pointee.IsConstQualified || result.PointeeType.IsConstQualified;
 
                     // const T* 不能喂给 T*：C 层必须保留 const 限定（Qt 的 constData()/const_iterator 大量踩中）
@@ -3077,7 +3077,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         if (function.Owner is not null && function.Role is not ShimRole.New)
             parts.Add(function.Owner.HandleName + "* self");
 
-        foreach (ShimParameterInfo parameter in function.Parameters)
+        foreach (var parameter in function.Parameters)
             parts.Add(parameter.CType! + " " + parameter.Name);
 
         return parts.Count is 0 ? "void" : string.Join(", ", parts);
@@ -3098,12 +3098,12 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </remarks>
     private string BuildPch()
     {
-        using StringWriter writer = CreateWriter();
+        using var writer = CreateWriter();
         writer.WriteLine("// 由 OBSharp.Interop.NativeBindGenerator 生成的预编译头候选文件。");
         writer.WriteLine("#pragma once");
         writer.WriteLine();
 
-        foreach (FileInfo header in ShimOptions.Headers)
+        foreach (var header in ShimOptions.Headers)
             writer.WriteLine("#include \"" + IncludePath(header.FullName) + "\"");
 
         return writer.ToString();
@@ -3136,7 +3136,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </remarks>
     protected virtual string BuildCMake(List<ShimLibrary> libraries)
     {
-        using StringWriter writer = CreateWriter();
+        using var writer = CreateWriter();
         writer.WriteLine("# 由 OBSharp.Interop.NativeBindGenerator 生成，请勿手工修改。");
         writer.WriteLine("# 每个库一个共享库目标；C# 侧 LibraryImport 使用的库名与下列目标输出名一致。");
         writer.WriteLine();
@@ -3145,17 +3145,17 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         // 变量名把非字母数字统一替换为下划线，避免 Qt 目标名里的点号难以在 CMake 中引用
         string libraryVariable = LibraryListVariableName();
         writer.WriteLine("set(" + libraryVariable + "");
-        foreach (ShimLibrary library in libraries)
+        foreach (var library in libraries)
             writer.WriteLine("    \"" + library.Name + "\"");
 
         writer.WriteLine(")");
         writer.WriteLine();
 
-        foreach (ShimLibrary library in libraries)
+        foreach (var library in libraries)
         {
             string variable = "CPP_SHIM_SOURCES_" + library.Index.ToString(CultureInfo.InvariantCulture);
             writer.WriteLine("set(" + variable + "");
-            foreach (ShimSource source in library.Sources)
+            foreach (var source in library.Sources)
                 writer.WriteLine("    \"${CMAKE_CURRENT_LIST_DIR}/" + SourceFileName(library, source, libraries.Count) + "\"");
 
             writer.WriteLine(")");
@@ -3171,19 +3171,6 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     }
 
     // ---- 文件 ----
-
-    private static string CreateStagingDirectory(string prefix)
-    {
-        string path = Path.Combine(Path.GetTempPath(), prefix + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(path);
-        return path;
-    }
-
-    private static void DeleteStagingDirectory(string path)
-    {
-        if (Directory.Exists(path))
-            Directory.Delete(path, recursive: true);
-    }
 
     private static void WriteTextFile(string path, string content)
         => File.WriteAllText(

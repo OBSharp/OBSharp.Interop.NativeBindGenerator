@@ -51,7 +51,7 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
     /// <inheritdoc />
     private protected override void DiscoverExtensions(IEnumerable<CXCursor> functions)
     {
-        foreach (CXCursor function in functions)
+        foreach (var function in functions)
         {
             if (DiscoverConnection(function) is not { } connection)
                 continue;
@@ -86,18 +86,18 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
     {
         if (function.NumArguments is not 3
             || function.Type.IsFunctionTypeVariadic
-            || TryGetSignatureRecord(function.ResultType, out CXCursor handleRecord) is false)
+            || TryGetSignatureRecord(function.ResultType, out var handleRecord) is false)
         {
             return null;
         }
 
         // ① self：宿主对象指针，指向**本连接的宿主**；返回值的句柄类型与宿主是两回事，不能拿来互相比对。
         //    宿主在识别阶段可能还没登记，因此按「首参不是同一个句柄类型」判定。
-        CXType selfRaw = ClangCollector.UnwrapType(function.GetArgument(0).Type);
+        var selfRaw = ClangCollector.UnwrapType(function.GetArgument(0).Type);
         if (selfRaw.kind is not CXTypeKind.CXType_Pointer)
             return null;
 
-        CXType selfPointee = ClangCollector.UnwrapType(selfRaw.PointeeType);
+        var selfPointee = ClangCollector.UnwrapType(selfRaw.PointeeType);
         uint handleKey = KeyOf(handleRecord);
         bool selfIsHandle = selfPointee.kind is CXTypeKind.CXType_Record
             && selfPointee.Declaration.IsNull is false
@@ -109,11 +109,11 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
         //    导出层是生成器自己写的 `typedef void (CPP_SHIM_CALL *xxx_callback)(void* user, ...)`，
         //    但经过解析后拼写可能已经丢失 typedef 名（只剩 `void (void *, int, int)`），
         //    因此按「首参 void*、函数指针」的结构判定，不依赖任何名字。
-        CXType callbackType = function.GetArgument(1).Type.CanonicalType;
+        var callbackType = function.GetArgument(1).Type.CanonicalType;
         if (callbackType.kind is not CXTypeKind.CXType_Pointer)
             return null;
 
-        CXType callbackPointee = callbackType.PointeeType.CanonicalType;
+        var callbackPointee = callbackType.PointeeType.CanonicalType;
         if (callbackPointee.kind is not (CXTypeKind.CXType_FunctionProto or CXTypeKind.CXType_FunctionNoProto)
             || callbackPointee.IsFunctionTypeVariadic
             || callbackPointee.NumArgTypes is 0)
@@ -121,7 +121,7 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
             return null;
         }
 
-        CXType callbackUserType = ClangCollector.UnwrapType(callbackPointee.GetArgType(0));
+        var callbackUserType = ClangCollector.UnwrapType(callbackPointee.GetArgType(0));
         if (callbackUserType.kind is not CXTypeKind.CXType_Pointer
             || ClangCollector.UnwrapType(callbackUserType.PointeeType).kind is not CXTypeKind.CXType_Void)
         {
@@ -129,7 +129,7 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
         }
 
         // ③ 用户数据：void*（连接导出用同类型的空指针回传上下文）
-        CXType userType = function.GetArgument(2).Type.CanonicalType;
+        var userType = function.GetArgument(2).Type.CanonicalType;
         if (userType.kind is not CXTypeKind.CXType_Pointer
             || userType.PointeeType.CanonicalType.kind is not CXTypeKind.CXType_Void)
         {
@@ -149,7 +149,7 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
         int argumentCount = callbackPointee.NumArgTypes;
         for (int i = 1; i < argumentCount; i++)
         {
-            CXType type = callbackPointee.GetArgType((uint)i);
+            var type = callbackPointee.GetArgType((uint)i);
             MappedType mapped;
             try
             {
@@ -173,7 +173,7 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
             EmitConnectionHandleType,
             out _);
 
-        HostInfo host = ResolveHost(name, out string remainder);
+        var host = ResolveHost(name, out string remainder);
 
         // 导出符号形如 <类>_connect_<信号>：事件名只取最后那一段信号名。
         // 识别阶段宿主表还没建立，remainder 往往就是整个符号，因此统一按 connect 段切开
@@ -201,7 +201,7 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
         if (options.DisconnectFunctionName is { Length: > 0 } disconnectName)
             _disconnectFunction ??= FunctionNamed(disconnectName);
 
-        if (_connectionExports.TryGetValue(info.NativeName, out ConnectionExport? connection) is false)
+        if (_connectionExports.TryGetValue(info.NativeName, out var connection) is false)
             return null;
 
         // 信号在托管侧是事件：名字去掉导出层的 connect 动词，直接就是信号名（Finished、StateChanged）
@@ -246,7 +246,7 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
 
         foreach (string handleName in _connectionsNeedingDisconnect.OrderBy(name => name, StringComparer.Ordinal))
         {
-            Dictionary<string, string> imports = _connectionHandleImports.GetValueOrDefault(handleName) ?? [];
+            var imports = _connectionHandleImports.GetValueOrDefault(handleName) ?? [];
             WriteHostImportParts(
                 handleName,
                 header,
@@ -276,7 +276,7 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
     /// </remarks>
     private void EmitReleaseImport(string handleName, FunctionInfo info)
     {
-        if (_connectionHandleImports.TryGetValue(handleName, out Dictionary<string, string>? imports) is false)
+        if (_connectionHandleImports.TryGetValue(handleName, out var imports) is false)
         {
             imports = [with(StringComparer.Ordinal)];
             _connectionHandleImports.Add(handleName, imports);
@@ -306,8 +306,8 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
     /// </remarks>
     private string EmitConnection(ConnectionExport connection, HostInfo hostInfo, string memberName, string eventArgsType, string importName)
     {
-        List<CallbackParameter> parameters = connection.Parameters;
-        using StringWriter writer = CreateWriter();
+        var parameters = connection.Parameters;
+        using var writer = CreateWriter();
 
         string contextType = "_" + connection.HandleName + EscapeIdentifier(memberName) + "Context";
         string forwardName = contextType.TrimStart('_') + "Forward";
@@ -426,7 +426,7 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
             argumentNames);
 
         // 上下文类型与异常上报入口登记到「文件级辅助声明」：由 CSharpWrapGenerator 写到宿主首个文件末尾
-        using StringWriter appendage = CreateWriter();
+        using var appendage = CreateWriter();
         appendage.WriteLine();
         appendage.WriteLine("/// <summary>");
         appendage.Write("/// 原生 <c>");
@@ -486,7 +486,7 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
     /// </remarks>
     private void EmitEventArgsType(ConnectionExport connection, string eventArgsType)
     {
-        List<CallbackParameter> parameters = connection.Parameters;
+        var parameters = connection.Parameters;
         if (parameters.Count is 0)
             return;
 
@@ -496,7 +496,7 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
                 parameter,
                 index) => parameter.ManagedType + " arg" + (index + 1).ToString(CultureInfo.InvariantCulture)));
 
-        using StringWriter writer = CreateWriter();
+        using var writer = CreateWriter();
         writer.WriteLine("/// <summary>");
         writer.Write("/// 信号 <c>");
         writer.Write(XmlEscape(connection.NativeName));
@@ -513,7 +513,7 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
         for (int i = 0; i < parameters.Count; i++)
         {
             int position = i + 1;
-            CallbackParameter parameter = parameters[i];
+            var parameter = parameters[i];
             writer.WriteLine("    /// <summary>");
             writer.Write("    /// 信号的形参 ");
             writer.Write(position.ToString(CultureInfo.InvariantCulture));
@@ -547,7 +547,7 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
             return;
 
         // 实例字段必须写在类内，不能走文件末尾的 file 级追加
-        using StringWriter writer = CreateWriter();
+        using var writer = CreateWriter();
         writer.WriteLine("/// <summary>");
         writer.WriteLine("/// 委托 → 它建立的连接（按订阅顺序）。");
         writer.WriteLine("/// </summary>");

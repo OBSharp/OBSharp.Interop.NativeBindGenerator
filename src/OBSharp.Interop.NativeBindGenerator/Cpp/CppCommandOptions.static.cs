@@ -64,7 +64,7 @@ public sealed partial record class CppCommandOptions
     public static IEnumerable<Option> ConfigureOptions()
     {
         // 显式写类型名：这里的 CppCommandOptions 本身也有 ConfigureOptions，加限定才能取到基类的选项表
-        foreach (Option option in CCommandOptions.ConfigureOptions())
+        foreach (var option in CCommandOptions.ConfigureOptions())
             yield return option;
 
         yield return NativeNameOption;

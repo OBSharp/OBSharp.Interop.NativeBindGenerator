@@ -32,7 +32,7 @@ internal static class QtShimMarshal
     /// <exception cref="InvalidOperationException">程序集中缺少嵌入式头文件资源。</exception>
     public static string ReadSource()
     {
-        using Stream? stream = typeof(QtShimMarshal).Assembly.GetManifestResourceStream(ResourceName);
+        using var stream = typeof(QtShimMarshal).Assembly.GetManifestResourceStream(ResourceName);
         if (stream is null)
             throw new InvalidOperationException($"程序集中缺少嵌入资源 {ResourceName}");
 

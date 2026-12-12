@@ -10,9 +10,9 @@ using OBSharp.Interop.NativeBindGenerator.Cpp.Qt;
 // `--` 之后的所有参数原样交给 libclang，生成器不做任何内部处理；
 // 根命令与子命令都接受未匹配 token，那正是 clang 参数。
 
-Command c = new CCommand().Build();
-Command cpp = new CppCommand().Build();
-Command qt = new QtCommand().Build();
+var c = new CCommand().Build();
+var cpp = new CppCommand().Build();
+var qt = new QtCommand().Build();
 
 RootCommand root = new("从 C 与 C++ 头文件生成 C# P/Invoke 绑定。")
 {
@@ -45,12 +45,12 @@ static string[] FindUnknownOptions(string[] arguments, IReadOnlyList<Command> co
     if (end is 0 || arguments[0].StartsWith("--", StringComparison.Ordinal))
         return [];
 
-    Command? command = commands.FirstOrDefault(item => string.Equals(item.Name, arguments[0], StringComparison.Ordinal));
+    var command = commands.FirstOrDefault(item => string.Equals(item.Name, arguments[0], StringComparison.Ordinal));
     if (command is null)
         return [];
 
     HashSet<string> knownOptions = [with(StringComparer.Ordinal)];
-    foreach (Option option in command.Options)
+    foreach (var option in command.Options)
     {
         AddLongOptionName(knownOptions, option.Name);
         foreach (string alias in option.Aliases)

@@ -14,7 +14,6 @@ namespace OBSharp.Interop.NativeBindGenerator;
 internal static class LibClangLoader
 {
     private static IntPtr s_libClang;
-    private static IntPtr s_libClangSharp;
 
     /// <summary>
     /// 确保原生库已加载；加载失败时交回默认解析。
@@ -25,7 +24,6 @@ internal static class LibClangLoader
             return;
 
         s_libClang = PreloadNative("libclang.runtime.", "libclang");
-        s_libClangSharp = PreloadNative("libclangsharp.runtime.", "libClangSharp");
     }
 
     private static IntPtr PreloadNative(string packagePrefix, string baseName)
@@ -74,7 +72,7 @@ internal static class LibClangLoader
         {
             try
             {
-                XDocument document = XDocument.Load(userConfig);
+                var document = XDocument.Load(userConfig);
                 string? configured = document.Descendants("add")
                     .FirstOrDefault(e => (string?)e.Attribute("key") is "globalPackagesFolder")
                     ?.Attribute("value")?.Value;
@@ -107,5 +105,5 @@ internal static class LibClangLoader
     }
 
     private static Version VersionKey(string name)
-        => Version.TryParse(name, out Version? version) ? version : new(0, 0);
+        => Version.TryParse(name, out var version) ? version : new(0, 0);
 }

@@ -18,7 +18,7 @@ public closed class ClangCollector
     protected unsafe IReadOnlyList<CXCursor> CollectFunctions(CXTranslationUnit translationUnit, bool cMode)
     {
         VisitorContext context = new(this, []);
-        GCHandle handle = GCHandle.Alloc(context);
+        var handle = GCHandle.Alloc(context);
 
         try
         {
@@ -55,7 +55,7 @@ public closed class ClangCollector
         HashSet<uint> visitedRecords = [];
         HashSet<CXType> visitedFunctions = [];
 
-        foreach (CXCursor cursor in cursors.Where(IsAnyFunction))
+        foreach (var cursor in cursors.Where(IsAnyFunction))
         {
             if (cursor is { kind: CXCursorKind.CXCursor_Constructor or CXCursorKind.CXCursor_Destructor })
                 Collect(cursor.SemanticParent.Type);
@@ -71,7 +71,7 @@ public closed class ClangCollector
 
         void Collect(CXType type)
         {
-            CXType shape = Peel(type);
+            var shape = Peel(type);
             if (shape.kind is CXTypeKind.CXType_Invalid)
                 return;
 
@@ -82,7 +82,7 @@ public closed class ClangCollector
             results.Add(shape);
 
             // 指针类（含块指针、成员指针、Objective-C 对象指针）的 pointee 有效，其余种类返回无效类型
-            CXType pointee = shape.PointeeType;
+            var pointee = shape.PointeeType;
             if (pointee.kind is not CXTypeKind.CXType_Invalid)
             {
                 Collect(pointee);
@@ -102,7 +102,7 @@ public closed class ClangCollector
                     {
                         // 递归终止已由 seen 的判重保证；这里额外按规范类型判重，
                         // 用于合并同一签名的等价描述符（例如不同的 typedef 写法），避免重复展开
-                        CXType canonical = shape.CanonicalType;
+                        var canonical = shape.CanonicalType;
                         if (!visitedFunctions.Add(canonical))
                             break;
 
@@ -117,8 +117,8 @@ public closed class ClangCollector
 
                 case CXTypeKind.CXType_Record:
                     {
-                        CXCursor declaration = shape.Declaration;
-                        CXCursor definition = declaration.Definition;
+                        var declaration = shape.Declaration;
+                        var definition = declaration.Definition;
                         if (definition.IsNull)
                             break;
 
@@ -151,7 +151,7 @@ public closed class ClangCollector
                     break;
                 case CXTypeKind.CXType_Typedef:
                     {
-                        CXCursor declaration = type.Declaration;
+                        var declaration = type.Declaration;
                         type = declaration.IsNull
                             ? type.CanonicalType
                             : declaration.TypedefDeclUnderlyingType;
@@ -161,7 +161,7 @@ public closed class ClangCollector
                 case (CXTypeKind)177: // CXType_Paren
                     {
                         // 规范类型仍可能是同类描述符，取到自身时停止，避免反复 canonical 造成死循环
-                        CXType canonical = type.CanonicalType;
+                        var canonical = type.CanonicalType;
                         if (canonical == type)
                             return type;
 
@@ -187,7 +187,7 @@ public closed class ClangCollector
     protected unsafe IReadOnlyList<CXCursor> CollectConstants(CXTranslationUnit translationUnit)
     {
         VisitorContext context = new(this, []);
-        GCHandle handle = GCHandle.Alloc(context);
+        var handle = GCHandle.Alloc(context);
 
         try
         {
@@ -236,7 +236,7 @@ public closed class ClangCollector
         if (SourceFiles is not { Count: > 0 } files)
             return true;
 
-        cursor.Location.GetExpansionLocation(out CXFile file, out _, out _, out _);
+        cursor.Location.GetExpansionLocation(out var file, out _, out _, out _);
         string path = file.Name.ToString();
         if (path.Length is 0)
             return false;
@@ -328,7 +328,7 @@ public closed class ClangCollector
     {
         Language: not CXLanguageKind.CXLanguage_C,
         IsExternC: false,
-    } && cursor is
+    } and
     {
         kind: CXCursorKind.CXCursor_FunctionDecl,
         Linkage: not CXLinkageKind.CXLinkage_Internal,

@@ -32,7 +32,7 @@ public sealed partial record class QtCommandOptions
     public static IEnumerable<Option> ConfigureOptions()
     {
         // 显式写类型名：这里的 QtCommandOptions 本身也有 ConfigureOptions，加限定才能取到基类的选项表
-        foreach (Option option in CppCommandOptions.ConfigureOptions())
+        foreach (var option in CppCommandOptions.ConfigureOptions())
             yield return option;
 
         yield return ConnectionTypeNameOption;

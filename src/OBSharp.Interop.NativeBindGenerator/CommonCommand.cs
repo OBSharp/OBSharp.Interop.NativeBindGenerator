@@ -27,7 +27,7 @@ public abstract class CommonCommand<TOptions>
         };
         // 静态抽象接口成员只能经类型参数分派（CS8926）：写 TOptions.ConfigureOptions()
         // 会静态解析到 GenerationOptions 上的那个方法，派生类型追加的选项因此全部丢失。
-        foreach (Option option in TOptions.ConfigureOptions())
+        foreach (var option in TOptions.ConfigureOptions())
             command.Options.Add(option);
 
         command.SetAction(ExecuteAsync);
@@ -47,7 +47,7 @@ public abstract class CommonCommand<TOptions>
             return Task.FromResult(1);
         }
 
-        TOptions options = TOptions.ParseOptions(parseResult);
+        var options = TOptions.ParseOptions(parseResult);
         if (options.Headers.Count is 0)
         {
             Console.Error.WriteLine("必须通过 --header 至少指定一个头文件");
@@ -85,7 +85,7 @@ public abstract class CommonCommand<TOptions>
     /// </remarks>
     private static string[] ExtractUnknownTokens(ParseResult parseResult, string[] passthroughArguments)
     {
-        IReadOnlyList<string> unmatched = parseResult.UnmatchedTokens;
+        var unmatched = parseResult.UnmatchedTokens;
         int unknownCount = unmatched.Count - passthroughArguments.Length;
         return unknownCount <= 0 ? [] : [.. unmatched.Take(unknownCount)];
     }
@@ -93,7 +93,7 @@ public abstract class CommonCommand<TOptions>
 
     protected static CXTranslationUnit CreateUnit(CXIndex index, FileInfo source, string[] passthroughArguments)
     {
-        CXTranslationUnit unit = CXTranslationUnit.Parse(
+        var unit = CXTranslationUnit.Parse(
             index,
             source.FullName,
             [.. passthroughArguments],
