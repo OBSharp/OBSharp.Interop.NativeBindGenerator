@@ -1010,7 +1010,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
                 index++;
 
             if (index >= name.Length || char.ToUpperInvariant(name[index]) != expected)
-                return matched;
+                return 0;
 
             index++;
             matched = index;
