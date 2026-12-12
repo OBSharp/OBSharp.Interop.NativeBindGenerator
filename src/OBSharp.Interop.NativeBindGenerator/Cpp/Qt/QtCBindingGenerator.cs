@@ -233,10 +233,8 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
             : AllocateTypeName(host.Name + "_" + connection.MemberName + "_EventArgs", "EventArgs");
 
     /// <inheritdoc />
-    private protected override void WriteExtensionImports(string header)
+    private protected override void WriteExtensionImports()
     {
-        // 断开函数在基类里按「句柄创建/释放关联函数」被跳过，没有托管成员；
-        // 它的分析结果要到输出前才齐全（形参映射、库名、调用约定），因此在这里统一补导入
         if (_disconnectFunction is { } disconnect)
         {
             foreach (string handleName in _connectionsNeedingDisconnect)
@@ -248,7 +246,6 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
             var imports = _connectionHandleImports.GetValueOrDefault(handleName) ?? [];
             WriteHostImportParts(
                 handleName,
-                header,
                 imports.OrderBy(entry => entry.Key, StringComparer.Ordinal).Select(entry => entry.Value));
         }
     }

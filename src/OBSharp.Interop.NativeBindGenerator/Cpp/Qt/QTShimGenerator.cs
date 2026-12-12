@@ -591,7 +591,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options) : C
     /// <summary>
     /// 返回 <c>QString</c> 的函数需要把 UTF-8 副本交给托管侧，避免临时对象失效。
     /// </summary>
-    protected override void WriteFunctionDefinition(StringWriter writer, ShimFunctionInfo function)
+    protected override void WriteFunctionDefinition(TextWriter writer, ShimFunctionInfo function)
     {
         if (function.Role is ShimRole.Method or ShimRole.Free && function.ReturnCType is "const char*")
         {
@@ -618,7 +618,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options) : C
     /// 托管侧不释放、也不调用任何释放函数；指针在下次调用同名导出前有效。
     /// 这与 C 侧返回 <c>const char*</c> 的借用语义一致，只是数据来自 Qt 字符串而非调用方提供的缓冲区。
     /// </remarks>
-    private void WriteQStringReturn(StringWriter writer, ShimFunctionInfo function)
+    private void WriteQStringReturn(TextWriter writer, ShimFunctionInfo function)
     {
         writer.Write(function.ReturnCType);
         writer.Write(" CPP_SHIM_CALL ");
@@ -645,7 +645,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options) : C
     /// <summary>
     /// <c>QObject</c> 派生类型用 <c>deleteLater</c> 释放，避免跨线程销毁崩溃。
     /// </summary>
-    private void WriteDeleteLater(StringWriter writer, ShimFunctionInfo function)
+    private void WriteDeleteLater(TextWriter writer, ShimFunctionInfo function)
     {
         writer.Write(function.ReturnCType);
         writer.Write(" CPP_SHIM_CALL ");
@@ -663,63 +663,25 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options) : C
         writer.WriteLine();
     }
 
-    /// <summary>
-    /// 派生出的头文件片段必须追加在基类头文件之后，否则会出现在 <c>#pragma once</c> 之前、且落在链接块之外。
-    /// </summary>
-    protected override string BuildHeader()
+    protected override void WriteExtraIncludes(TextWriter writer)
+        => writer.WriteLine("#include \"" + QtShimMarshalFileName + "\"");
+
+    protected override void WriteExtraHeaderDeclarations(TextWriter writer)
     {
-        string header = base.BuildHeader();
-
-        // 1) 在 #pragma once 之后插入 Qt 转换头，紧跟随通用转换头
-        string includeAnchor = "#include \"" + CppShimMarshal.FileName + "\"";
-        int includeIndex = header.IndexOf(includeAnchor, StringComparison.Ordinal);
-        if (includeIndex >= 0)
-        {
-            int afterLine = header.IndexOf('\r', includeIndex);
-            if (afterLine >= 0)
-            {
-                includeIndex = afterLine + 2;
-                header = header.Insert(includeIndex, "#include \"" + QtShimMarshalFileName + "\"\r\n");
-            }
-        }
-
-        // 2) 必须插在基类的句柄前置声明块之后：回调 typedef 的形参里会用到
-        //    cpp_shim_*_QPrivateSignal、cpp_shim_QSocketDescriptor 等句柄，
-        //    若早于前置声明，在 extern "C" 下会被编译器当作未知类型（MSVC C2061）。
-        string anchor = "\r\nCPP_SHIM_EXPORT ";
-        int anchorIndex = header.IndexOf(anchor, StringComparison.Ordinal);
-        if (anchorIndex < 0)
-        {
-            // 没有任何导出函数时也要能插入，退回到链接块收尾位置（插在右花括号之前）
-            anchor = "\r\n#ifdef __cplusplus\r\n}";
-            anchorIndex = header.IndexOf(anchor, StringComparison.Ordinal);
-            if (anchorIndex >= 0)
-                anchorIndex += "\r\n#ifdef __cplusplus".Length;
-        }
-
-        if (anchorIndex < 0)
-            return header;
-
-        using var block = CreateWriter();
-        block.WriteLine();
-        block.Write("// Qt 信号连接：连接句柄与回调签名。");
-        block.WriteLine();
-        block.Write("struct ");
-        block.Write(ConnectionTypeName());
-        block.WriteLine(" { int reserved; };");
+        writer.WriteLine("// Qt 信号连接：连接句柄与回调签名。");
+        writer.Write("struct ");
+        writer.Write(ConnectionTypeName());
+        writer.WriteLine(" { int reserved; };");
 
         foreach (string typedef in _callbackTypedefs.OrderBy(value => value, StringComparer.Ordinal))
-            block.WriteLine(typedef);
+            writer.WriteLine(typedef);
 
-        block.Write("typedef struct ");
-        block.Write(ConnectionTypeName());
-        block.Write(" ");
-        block.Write(ConnectionTypeName());
-        block.Write(';');
-        block.WriteLine();
-
-        header = header.Insert(anchorIndex, block.ToString());
-        return header;
+        writer.Write("typedef struct ");
+        writer.Write(ConnectionTypeName());
+        writer.Write(' ');
+        writer.Write(ConnectionTypeName());
+        writer.WriteLine(";");
+        writer.WriteLine();
     }
 
     /// <summary>

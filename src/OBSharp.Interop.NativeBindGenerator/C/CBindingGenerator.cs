@@ -302,7 +302,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// <summary>
     /// 子类扩展点：在输出阶段为句柄类补写断开函数的导入声明。
     /// </summary>
-    private protected virtual void WriteExtensionImports(string header)
+    private protected virtual void WriteExtensionImports()
     {
     }
 
@@ -1022,14 +1022,18 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         if (name.Length is 0)
             return "_";
 
-        using var writer = CreateWriter();
-        if (char.IsDigit(name[0]))
-            writer.Write('_');
+        int prefix = char.IsDigit(name[0]) ? 1 : 0;
+        string identifier = string.Create(name.Length + prefix, (name, prefix), static (span, state) =>
+        {
+            if (state.prefix is 1)
+                span[0] = '_';
 
-        foreach (char character in name)
-            writer.Write(char.IsLetterOrDigit(character) || character is '_' ? character : '_');
-
-        string identifier = writer.ToString();
+            for (int i = 0; i < state.name.Length; i++)
+            {
+                char character = state.name[i];
+                span[i + state.prefix] = char.IsLetterOrDigit(character) || character is '_' ? character : '_';
+            }
+        });
         return options.Keywords.Contains(identifier) ? "@" + identifier : identifier;
     }
 
@@ -1317,20 +1321,6 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         string underlyingName = EnumUnderlyingType(underlying);
         bool unsigned = underlying.IsUnsigned;
 
-        using var members = CreateWriter();
-        for (int i = 0; i < definition.NumEnumerators; i++)
-        {
-            var constant = definition.GetEnumerator((uint)i);
-            string value = unsigned
-                ? constant.EnumConstantDeclUnsignedValue.ToString(CultureInfo.InvariantCulture)
-                : constant.EnumConstantDeclValue.ToString(CultureInfo.InvariantCulture);
-            members.Write("    ");
-            members.Write(EscapeIdentifier(TrimPrefix(constant.Spelling.ToString())));
-            members.Write(" = ");
-            members.Write(value);
-            members.WriteLine(",");
-        }
-
         using var writer = CreateWriter();
         writer.WriteLine("/// <summary>");
         writer.Write("/// 原生类型：<c>");
@@ -1342,7 +1332,20 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         writer.Write(" : ");
         writer.WriteLine(underlyingName);
         writer.WriteLine("{");
-        WriteNonEmptyLines(writer, members.ToString().AsSpan());
+
+        for (int i = 0; i < definition.NumEnumerators; i++)
+        {
+            var constant = definition.GetEnumerator((uint)i);
+            string value = unsigned
+                ? constant.EnumConstantDeclUnsignedValue.ToString(CultureInfo.InvariantCulture)
+                : constant.EnumConstantDeclValue.ToString(CultureInfo.InvariantCulture);
+            writer.Write("    ");
+            writer.Write(EscapeIdentifier(TrimPrefix(constant.Spelling.ToString())));
+            writer.Write(" = ");
+            writer.Write(value);
+            writer.WriteLine(",");
+        }
+
         writer.Write("}");
         return writer.ToString();
     }
@@ -1356,21 +1359,6 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         bool unsigned = underlying.IsUnsigned;
         string underlyingName = EnumUnderlyingType(underlying);
 
-        using var members = CreateWriter();
-        for (int i = 0; i < definition.NumEnumerators; i++)
-        {
-            var constant = definition.GetEnumerator((uint)i);
-            string nativeName = constant.Spelling.ToString();
-            string memberSuffix = nativeName.Length > prefix.Length ? nativeName[prefix.Length..] : nativeName;
-            string value = unsigned
-                ? constant.EnumConstantDeclUnsignedValue.ToString(CultureInfo.InvariantCulture)
-                : constant.EnumConstantDeclValue.ToString(CultureInfo.InvariantCulture);
-            members.WriteLine("    /// <summary>");
-            members.WriteLine($"    /// 原生枚举项：<c>{XmlEscape(nativeName)}</c>。");
-            members.WriteLine("    /// </summary>");
-            members.WriteLine($"    {EscapeIdentifier(PascalCaseName(TrimPrefix(memberSuffix)))} = {value},");
-        }
-
         using var writer = CreateWriter();
         writer.WriteLine("/// <summary>");
         writer.WriteLine($"/// 原生类型：<c>{XmlEscape("enum " + prefix)}</c>（匿名枚举，按枚举项公共前缀命名）。");
@@ -1380,7 +1368,21 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         writer.Write(" : ");
         writer.WriteLine(underlyingName);
         writer.WriteLine("{");
-        WriteNonEmptyLines(writer, members.ToString().AsSpan());
+
+        for (int i = 0; i < definition.NumEnumerators; i++)
+        {
+            var constant = definition.GetEnumerator((uint)i);
+            string nativeName = constant.Spelling.ToString();
+            string memberSuffix = nativeName.Length > prefix.Length ? nativeName[prefix.Length..] : nativeName;
+            string value = unsigned
+                ? constant.EnumConstantDeclUnsignedValue.ToString(CultureInfo.InvariantCulture)
+                : constant.EnumConstantDeclValue.ToString(CultureInfo.InvariantCulture);
+            writer.WriteLine("    /// <summary>");
+            writer.WriteLine($"    /// 原生枚举项：<c>{XmlEscape(nativeName)}</c>。");
+            writer.WriteLine("    /// </summary>");
+            writer.WriteLine($"    {EscapeIdentifier(PascalCaseName(TrimPrefix(memberSuffix)))} = {value},");
+        }
+
         writer.Write("}");
         return writer.ToString();
     }
@@ -1637,13 +1639,13 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// <summary>
     /// 子类扩展点：把释放函数相关的托管导入声明写进指定宿主的 <c>partial</c> 分片。
     /// </summary>
-    private protected void WriteHostImportParts(string hostName, string header, IEnumerable<string> imports)
+    private protected void WriteHostImportParts(string hostName, IEnumerable<string> imports)
     {
         List<string> sources = [.. imports];
         if (sources.Count is 0)
             return;
 
-        WriteParts(options.NativeMethodOutput, new HostInfo(hostName, 0, HostKind.Handle, ""), ".g.n.", header, sources);
+        WriteParts(options.NativeMethodOutput, new HostInfo(hostName, 0, HostKind.Handle, ""), ".g.n.", sources);
     }
 
     /// <summary>
@@ -3175,7 +3177,6 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
     private void WriteOutputs(int functionCount)
     {
-        string header = Header();
         CleanOutputDirectory(options.TypeDefinitionOutput);
         CleanOutputDirectory(options.NativeMethodOutput);
         CleanOutputDirectory(options.ConstantOutput);
@@ -3185,7 +3186,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         foreach ((string name, string source) in _typeSources.OrderBy(entry => entry.Key, StringComparer.Ordinal))
         {
             using var file = CreateFileWriter(options.TypeDefinitionOutput, name + ".g.d.cs");
-            file.Write(header);
+            WriteHeader(file);
             WriteNormalizedLines(file, source.AsSpan());
             file.WriteLine();
         }
@@ -3193,15 +3194,13 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         // 阶段 2 写导入，阶段 3 交由 CSharpWrapGenerator 写托管封装，常量另起文件
         foreach (var host in EnumerateHosts())
         {
-            WriteParts(options.NativeMethodOutput, host, ".g.n.", header, host.Imports);
-            WriteConstantParts(host, header);
+            WriteParts(options.NativeMethodOutput, host, ".g.n.", host.Imports);
+            WriteConstantParts(host);
 
             if (host.Members.Count is 0)
                 continue;
 
-            // 文件级辅助声明（信号连接的回调上下文类型）只写进宿主的**首个**文件：
-            // 它们在该文件内可见，与成员在哪个分片无关，同一宿主的多个分片不会重复定义。
-            // 内容为空的条目只用于登记「已生成过」，不产生输出
+            // 文件级辅助声明仅写进宿主的首个文件（CS9054）
             List<string> appendages = [.. host.FileScopedDeclarations
                 .Where(declaration => declaration.Value.Length is not 0)
                 .OrderBy(declaration => declaration.Key, StringComparer.Ordinal)
@@ -3210,7 +3209,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             _wrap.WriteHostFiles(host.Name, WrapKindOf(host), host.Members, appendages);
         }
 
-        WriteExtensionImports(header);
+        WriteExtensionImports();
 
         if (options.Quiet)
             return;
@@ -3232,12 +3231,12 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// <summary>
     /// 常量单独写入 <c>类型名.g.c.{序号}.cs</c>；默认宿主 <c>NativeMethods</c> 的常量同样落在其自己的文件里。
     /// </summary>
-    private void WriteConstantParts(HostInfo host, string header)
+    private void WriteConstantParts(HostInfo host)
     {
         if (host.Constants.Count is 0)
             return;
 
-        WriteParts(options.ConstantOutput, host, ".g.c.", header, host.Constants);
+        WriteParts(options.ConstantOutput, host, ".g.c.", host.Constants);
     }
 
     private IEnumerable<HostInfo> EnumerateHosts()
@@ -3253,7 +3252,6 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         DirectoryInfo directory,
         HostInfo host,
         string suffix,
-        string header,
         List<string> members)
     {
         if (members.Count is 0)
@@ -3264,7 +3262,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         {
             part++;
             using var file = CreateFileWriter(directory, $"{host.Name}{suffix}{part}.cs");
-            file.Write(header);
+            WriteHeader(file);
             file.WriteLine(PartialDeclaration(host));
             file.WriteLine("{");
 
@@ -3306,15 +3304,6 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         }
     }
 
-    private static void WriteNonEmptyLines(TextWriter writer, ReadOnlySpan<char> source)
-    {
-        foreach (var line in source.EnumerateLines())
-        {
-            if (line.Length is not 0)
-                writer.WriteLine(line);
-        }
-    }
-
     private static string PartialDeclaration(HostInfo host)
         => host.Kind switch
         {
@@ -3323,9 +3312,8 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             _ => $"public unsafe partial class {host.Name}",
         };
 
-    private string Header()
+    private void WriteHeader(TextWriter writer)
     {
-        using var writer = CreateWriter();
         writer.WriteLine("// <auto-generated>");
         writer.WriteLine("//   This code was generated by OBSharp.Interop.NativeBindGenerator.");
         writer.WriteLine("//   DO NOT MODIFY IT MANUALLY.");
@@ -3345,8 +3333,6 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             writer.WriteLine(";");
             writer.WriteLine();
         }
-
-        return writer.ToString();
     }
 
     private static void CleanOutputDirectory(DirectoryInfo directory)

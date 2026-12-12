@@ -40,7 +40,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options) : ClangC
     /// 头文件里实际引用到的全部句柄类型名：已登记类型与临时换算类型都在此登记，按名字去重。
     /// </summary>
     protected HashSet<string> HandleDeclarations { get; } = [with(StringComparer.Ordinal)];
-    protected List<GeneratedFile> Files { get; } = [];
+    protected List<string> WrittenFiles { get; } = [];
 
     /// <summary>
     /// 收集顶层声明；<c>extern "C"</c> 块内的声明按层级展开，与普通顶层声明同等看待。
@@ -2232,17 +2232,21 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options) : ClangC
     /// </summary>
     protected static string ToIdentifier(string name)
     {
-        using var writer = CreateWriter();
         if (name.Length is 0)
             return "_";
 
-        if (char.IsDigit(name[0]))
-            writer.Write('_');
+        int prefix = char.IsDigit(name[0]) ? 1 : 0;
+        return string.Create(name.Length + prefix, (name, prefix), static (span, state) =>
+        {
+            if (state.prefix is 1)
+                span[0] = '_';
 
-        foreach (char character in name)
-            writer.Write(char.IsLetterOrDigit(character) || character is '_' ? character : '_');
-
-        return writer.ToString();
+            for (int i = 0; i < state.name.Length; i++)
+            {
+                char character = state.name[i];
+                span[i + state.prefix] = char.IsLetterOrDigit(character) || character is '_' ? character : '_';
+            }
+        });
     }
 
     // ---- 输出 ----
@@ -2317,32 +2321,97 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options) : ClangC
     /// 与形参重名而报 C2082。局部名现在由 <see cref="LocalSelfName"/> 动态避让，这里做兜底校验。
     /// 判据只看生成的文本，与任何 AST 判定无关。
     /// </remarks>
-    private static void AssertNoLocalShadowsParameter(IEnumerable<GeneratedFile> files)
+    private static void AssertGeneratedOutputs(string outputDirectory, IEnumerable<string> fileNames, HashSet<string> templateNames)
     {
-        List<string> offenders = [];
-        foreach (var file in files)
-        {
-            if (!file.Name.EndsWith(".cpp", StringComparison.Ordinal))
-                continue;
+        List<string> bareTemplateOffenders = [];
+        List<string> shadowOffenders = [];
+        List<string> identifierOffenders = [];
 
-            foreach (Match match in LocalDeclarationRegex.Matches(file.Content))
+        foreach (string fileName in fileNames)
+        {
+            string fullPath = Path.Combine(outputDirectory, fileName);
+            bool isCpp = fileName.EndsWith(".cpp", StringComparison.Ordinal);
+
+            string? prevPrev = null;
+            string? prev = null;
+
+            foreach (string line in File.ReadLines(fullPath))
             {
-                string localName = match.Groups["name"].Value;
-                string parameterList = match.Groups["params"].Value;
-                if (DeclaresParameter(parameterList, localName)
-                    && !offenders.Contains(localName, StringComparer.Ordinal))
+                foreach (Match match in EmittedSymbolRegex.Matches(line))
                 {
-                    offenders.Add(localName);
+                    string symbol = match.Groups["symbol"].Value;
+                    if (!IsValidIdentifier(symbol) && !identifierOffenders.Contains(symbol, StringComparer.Ordinal))
+                        identifierOffenders.Add(symbol);
                 }
+
+                foreach (Match match in EmittedTypedefRegex.Matches(line))
+                {
+                    string name = match.Groups["name"].Value;
+                    if (!IsValidIdentifier(name) && !identifierOffenders.Contains(name, StringComparer.Ordinal))
+                        identifierOffenders.Add(name);
+                }
+
+                if (!isCpp)
+                    continue;
+
+                if (VoidParameterRegex.IsMatch(line))
+                    throw new InvalidOperationException("生成的 shim 形参表中出现了 void 形参（C2860）：" + fileName);
+
+                if (VoidDereferenceRegex.IsMatch(line))
+                    throw new InvalidOperationException("生成的 shim 中出现对 void* 的解引用（C2100）：" + fileName);
+
+                if (DuplicateConstRegex.IsMatch(line))
+                    throw new InvalidOperationException("生成的 shim 中出现了重复的 const 限定（duplicate 'const'）：" + fileName);
+
+                foreach (string templateName in templateNames)
+                {
+                    if (ContainsBareNameUsage(line.AsSpan(), templateName.AsSpan())
+                        && !bareTemplateOffenders.Contains(templateName, StringComparer.Ordinal))
+                    {
+                        bareTemplateOffenders.Add(templateName);
+                    }
+                }
+
+                if (prevPrev is not null && prev is "{")
+                {
+                    string window = string.Concat(prevPrev, "\n", prev, "\n", line);
+                    foreach (Match match in LocalDeclarationRegex.Matches(window))
+                    {
+                        string localName = match.Groups["name"].Value;
+                        string parameterList = match.Groups["params"].Value;
+                        if (DeclaresParameter(parameterList, localName)
+                            && !shadowOffenders.Contains(localName, StringComparer.Ordinal))
+                        {
+                            shadowOffenders.Add(localName);
+                        }
+                    }
+                }
+
+                prevPrev = prev;
+                prev = line;
             }
         }
 
-        if (offenders.Count is 0)
-            return;
+        if (bareTemplateOffenders.Count is not 0)
+        {
+            bareTemplateOffenders.Sort(StringComparer.Ordinal);
+            throw new InvalidOperationException(
+                "生成的 shim 中出现了未实例化的类模板名，C++ 侧无法编译：" + string.Join(", ", bareTemplateOffenders));
+        }
 
-        offenders.Sort(StringComparer.Ordinal);
-        throw new InvalidOperationException(
-            "生成的 shim 中出现了与形参同名的局部变量，C++ 侧无法编译：" + string.Join(", ", offenders));
+        if (shadowOffenders.Count is not 0)
+        {
+            shadowOffenders.Sort(StringComparer.Ordinal);
+            throw new InvalidOperationException(
+                "生成的 shim 中出现了与形参同名的局部变量，C++ 侧无法编译：" + string.Join(", ", shadowOffenders));
+        }
+
+        if (identifierOffenders.Count is not 0)
+        {
+            identifierOffenders.Sort(StringComparer.Ordinal);
+            throw new InvalidOperationException(
+                "生成的 shim 中出现了非法的 C 标识符：" + string.Join(", ", identifierOffenders));
+        }
     }
 
     /// <summary>
@@ -2386,99 +2455,17 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options) : ClangC
     /// 只要出现就说明某处把「不可绑定的值/引用」错误地降成了 <c>void</c>/<c>void*</c>，
     /// 因此直接让生成失败，而不是产出编译不过的产物。
     /// </remarks>
-    private static void AssertNoVoidMisuse(IEnumerable<GeneratedFile> files)
-    {
-        foreach (var file in files)
-        {
-            if (!file.Name.EndsWith(".cpp", StringComparison.Ordinal))
-                continue;
-
-            if (VoidParameterRegex.IsMatch(file.Content))
-            {
-                throw new InvalidOperationException(
-                    "生成的 shim 形参表中出现了 void 形参（C2860）：" + file.Name);
-            }
-
-            if (VoidDereferenceRegex.IsMatch(file.Content))
-            {
-                throw new InvalidOperationException(
-                    "生成的 shim 中出现对 void* 的解引用（C2100）：" + file.Name);
-            }
-        }
-    }
-
     /// <summary>
-    /// 形参表里的 <c>void</c> 形参（唯一的 <c>(void)</c> 表示「无参」是合法的，因此排除它）。
+    /// 形参表里的 <c>void</c> 形参（排除表示无参的 <c>(void)</c>）。
     /// </summary>
-    /// <remarks>
-    /// 只匹配带名字的 <c>void 标识符</c> 形态，以及 <c>, void,</c> / <c>, void)</c> 这类列表中间或末尾的裸 void。
-    /// </remarks>
     [GeneratedRegex(@"\(\s*void\s*[A-Za-z_][A-Za-z0-9_]*\s*[,)]|,\s*void\s*[,)]|,\s*void\s+[A-Za-z_][A-Za-z0-9_]*\s*[,)]", RegexOptions.Compiled | RegexOptions.CultureInvariant)]
     private static partial Regex VoidParameterRegex { get; }
-
-    /// <summary>
-    /// 写出前自检：不得出现重复的 <c>const</c> 限定（duplicate 'const'）。
-    /// </summary>
-    /// <remarks>
-    /// 成因是「libclang 拼写自带 const」与「调用方再加 const」两处叠加。
-    /// 后者多出现在指针目标或引用目标上，因此检查 <c>const const</c> 与 <c>const * const</c> 两种相邻形态。
-    /// </remarks>
-    private static void AssertNoDuplicateConst(IEnumerable<GeneratedFile> files)
-    {
-        foreach (var file in files)
-        {
-            if (!file.Name.EndsWith(".cpp", StringComparison.Ordinal))
-                continue;
-
-            if (DuplicateConstRegex.IsMatch(file.Content))
-            {
-                throw new InvalidOperationException(
-                    "生成的 shim 中出现了重复的 const 限定（duplicate 'const'）：" + file.Name);
-            }
-        }
-    }
 
     /// <summary>
     /// 重复 <c>const</c>：<c>const const</c>，或 <c>const * const</c> / <c>const* const</c>。
     /// </summary>
     [GeneratedRegex(@"const\s+const|const\s*\*\s*const", RegexOptions.Compiled | RegexOptions.CultureInvariant)]
     private static partial Regex DuplicateConstRegex { get; }
-
-    /// <summary>
-    /// 写出前自检：生成产物里出现的 C 标识符必须匹配 <c>^[A-Za-z_][A-Za-z0-9_]*$</c>。
-    /// </summary>
-    /// <remarks>
-    /// 这是「一次兜住所有未来非法命名」的通用断言：<c>operator=</c> 的 <c>=</c> 曾被直接拼进
-    /// <c>cpp_shim_X_connect_operator=(...)</c>，MSVC/GCC 都报语法错误。
-    /// 只检查本生成器产出的两类名字：<c>CPP_SHIM_CALL</c> 之后的符号名，与 <c>typedef</c> 里的回调类型名。
-    /// </remarks>
-    private static void AssertIdentifierSyntax(IEnumerable<GeneratedFile> files)
-    {
-        List<string> offenders = [];
-        foreach (var file in files)
-        {
-            foreach (Match match in EmittedSymbolRegex.Matches(file.Content))
-            {
-                string symbol = match.Groups["symbol"].Value;
-                if (!IsValidIdentifier(symbol) && !offenders.Contains(symbol, StringComparer.Ordinal))
-                    offenders.Add(symbol);
-            }
-
-            foreach (Match match in EmittedTypedefRegex.Matches(file.Content))
-            {
-                string name = match.Groups["name"].Value;
-                if (!IsValidIdentifier(name) && !offenders.Contains(name, StringComparer.Ordinal))
-                    offenders.Add(name);
-            }
-        }
-
-        if (offenders.Count is 0)
-            return;
-
-        offenders.Sort(StringComparer.Ordinal);
-        throw new InvalidOperationException(
-            "生成的 shim 中出现了非法的 C 标识符：" + string.Join(", ", offenders));
-    }
 
     /// <summary>
     /// 标识符是否只含字母、数字与下划线，且不以数字开头。
@@ -2528,36 +2515,6 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options) : ClangC
     [GeneratedRegex(@"\*\s*reinterpret_cast<void\s*\*>", RegexOptions.Compiled | RegexOptions.CultureInvariant)]
     private static partial Regex VoidDereferenceRegex { get; }
 
-    private static void AssertNoBareTemplateNames(IEnumerable<GeneratedFile> files, HashSet<string> templateNames)
-    {
-        if (templateNames.Count is 0)
-            return;
-
-        List<string> offenders = [];
-        foreach (var file in files)
-        {
-            if (!file.Name.EndsWith(".cpp", StringComparison.Ordinal))
-                continue;
-
-            foreach (string templateName in templateNames)
-            {
-                // 只关心「裸名」用法：名字后紧跟 ( 、* 或 ::，且不是带参数列表的合法实例化
-                if (ContainsBareNameUsage(file.Content, templateName)
-                    && !offenders.Contains(templateName, StringComparer.Ordinal))
-                {
-                    offenders.Add(templateName);
-                }
-            }
-        }
-
-        if (offenders.Count is 0)
-            return;
-
-        offenders.Sort(StringComparer.Ordinal);
-        throw new InvalidOperationException(
-            "生成的 shim 中出现了未实例化的类模板名，C++ 侧无法编译：" + string.Join(", ", offenders));
-    }
-
     /// <summary>
     /// 文本中是否存在对 <paramref name="name"/> 的裸用法（不带模板参数列表）。
     /// </summary>
@@ -2565,11 +2522,16 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options) : ClangC
     /// 逐处定位名字出现位置，检查其后是否紧跟 <c>&lt;</c>：紧跟即合法实例化，跳过；
     /// 否则再检查紧跟的是 <c>(</c>、<c>*</c> 或 <c>::</c> 才算裸用法（避免把注释、字符串或更长标识符误判）。
     /// </remarks>
-    private static bool ContainsBareNameUsage(string content, string name)
+    private static bool ContainsBareNameUsage(ReadOnlySpan<char> content, ReadOnlySpan<char> name)
     {
-        int index = content.IndexOf(name, StringComparison.Ordinal);
-        while (index >= 0)
+        int offset = 0;
+        while (offset < content.Length)
         {
+            int relative = content[offset..].IndexOf(name, StringComparison.Ordinal);
+            if (relative < 0)
+                return false;
+
+            int index = offset + relative;
             int after = index + name.Length;
             bool startsLongerIdentifier = after < content.Length
                 && (char.IsLetterOrDigit(content[after]) || content[after] is '_');
@@ -2582,7 +2544,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options) : ClangC
                     return true;
             }
 
-            index = content.IndexOf(name, index + 1, StringComparison.Ordinal);
+            offset = index + 1;
         }
 
         return false;
@@ -2622,43 +2584,39 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options) : ClangC
 
         var libraries = PlanLibraries();
 
-        Files.Clear();
-        Files.Add(new(headerName, BuildHeader()));
-        Files.Add(new(pchName, BuildPch()));
-        Files.Add(new(cmakeName, BuildCMake(libraries)));
+        string outputDirectory = ShimOptions.NativeOutput.FullName;
+        WrittenFiles.Clear();
+
+        void WriteGeneratedFile(string fileName, Action<TextWriter> write)
+        {
+            using var writer = CreateFileWriter(Path.Combine(outputDirectory, fileName));
+            write(writer);
+            WrittenFiles.Add(fileName);
+        }
+
+        WriteGeneratedFile(headerName, WriteHeader);
+        WriteGeneratedFile(pchName, WritePch);
+        WriteGeneratedFile(cmakeName, writer => WriteCMake(writer, libraries));
 
         foreach (var library in libraries)
         {
             foreach (var source in library.Sources)
-                Files.Add(new(SourceFileName(library, source, libraries.Count), BuildSource(library, source)));
+            {
+                string sourceFileName = SourceFileName(library, source, libraries.Count);
+                WriteGeneratedFile(sourceFileName, writer => WriteSource(writer, library, source));
+            }
         }
 
         // 导出符号 → 库名清单：CBindingGenerator 据此生成每个函数的 LibraryImport 库名
-        Files.Add(new(ShimOptions.LibraryManifestOutputName, BuildLibraryManifest(libraries)));
+        WriteGeneratedFile(ShimOptions.LibraryManifestOutputName, writer => WriteLibraryManifest(writer, libraries));
 
-        // 写出前断言：扫描实际输出文本中的已知模板名（名单来自 AST 判定，不维护手写黑名单）
-        AssertNoBareTemplateNames(Files, UninstantiatedTemplateNames());
-
-        // 写出前断言：局部变量不得与形参重名（C2082）
-        AssertNoLocalShadowsParameter(Files);
-
-        // 写出前断言：不得出现 void 形参（C2860）或对 void* 的解引用（C2100）
-        AssertNoVoidMisuse(Files);
-
-        // 写出前断言：不得出现重复 const 限定（duplicate 'const'）
-        AssertNoDuplicateConst(Files);
-
-        // 写出前断言：所有生成的 C 标识符必须合法（一次兜住所有非法字符问题）
-        AssertIdentifierSyntax(Files);
-
-        // 写正文，再释放嵌入的转换头文件，最后清理本轮未产出的旧产物
-        foreach (var file in Files)
-            WriteTextFile(Path.Combine(ShimOptions.NativeOutput.FullName, file.Name), file.Content);
+        // 从磁盘逐行回读执行自检，避免在内存中驻留全部产物文本
+        AssertGeneratedOutputs(outputDirectory, WrittenFiles, UninstantiatedTemplateNames());
 
         if (ShimOptions.WriteMarshaller)
-            CppShimMarshal.WriteTo(ShimOptions.NativeOutput.FullName);
+            CppShimMarshal.WriteTo(outputDirectory);
 
-        RemoveStaleOutputs([.. Files.Select(file => file.Name), CppShimMarshal.FileName]);
+        RemoveStaleOutputs([.. WrittenFiles, CppShimMarshal.FileName]);
 
         if (ShimOptions.Quiet)
             return;
@@ -2688,19 +2646,24 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options) : ClangC
     /// </remarks>
     private string LibraryListVariableName()
     {
-        StringBuilder builder = new(ShimOptions.NativeName.Length);
-        foreach (char character in ShimOptions.NativeName.ToUpperInvariant())
-            builder.Append(char.IsLetterOrDigit(character) ? character : '_');
+        const string suffix = "_LIBRARIES";
+        return string.Create(ShimOptions.NativeName.Length + suffix.Length, ShimOptions.NativeName, static (span, name) =>
+        {
+            for (int i = 0; i < name.Length; i++)
+            {
+                char character = char.ToUpperInvariant(name[i]);
+                span[i] = char.IsLetterOrDigit(character) ? character : '_';
+            }
 
-        return builder + "_LIBRARIES";
+            suffix.AsSpan().CopyTo(span[name.Length..]);
+        });
     }
 
     /// <summary>
-    /// 导出符号到库名的映射清单，供 <see cref="C.CBindingGenerator"/> 使用。
+    /// 写出导出符号到库名的映射清单，供 <see cref="C.CBindingGenerator"/> 使用。
     /// </summary>
-    protected virtual string BuildLibraryManifest(List<ShimLibrary> libraries)
+    protected virtual void WriteLibraryManifest(TextWriter writer, List<ShimLibrary> libraries)
     {
-        using var writer = CreateWriter();
         writer.WriteLine("# 导出符号 → 所属共享库；供 CBindingGenerator 生成 LibraryImport 库名。");
         writer.WriteLine("# 每行：<库名><TAB><符号>");
         writer.WriteLine();
@@ -2713,8 +2676,6 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options) : ClangC
                 writer.WriteLine(function.Symbol);
             }
         }
-
-        return writer.ToString();
     }
 
     /// <summary>
@@ -2735,21 +2696,17 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options) : ClangC
     }
 
     /// <summary>
-    /// shim 头文件：句柄前置声明块 + extern "C" 导出声明。
+    /// 写出 shim 头文件：句柄前置声明块与 extern "C" 导出声明。
     /// </summary>
-    /// <remarks>
-    /// 前置声明块把全部句柄类型统一声明一次，既避免「先引用后 typedef」在 <c>extern "C"</c> 下被当成未知类型，
-    /// 也把同名句柄（模板实例、宏生成名）归一到一次输出。
-    /// </remarks>
-    protected virtual string BuildHeader()
+    protected virtual void WriteHeader(TextWriter writer)
     {
-        using var writer = CreateWriter();
         writer.WriteLine("// 由 OBSharp.Interop.NativeBindGenerator 生成：C++ 类型的 C 导出层。");
         writer.WriteLine("// 供 CBindingGenerator 按纯 C 声明生成 C# 绑定，请勿手工修改。");
         writer.WriteLine("#pragma once");
         writer.WriteLine();
         writer.WriteLine("#include <stdint.h>");
         writer.WriteLine("#include \"" + CppShimMarshal.FileName + "\"");
+        WriteExtraIncludes(writer);
         writer.WriteLine();
         writer.WriteLine("#if defined(__cplusplus)");
         writer.WriteLine("extern \"C\" {");
@@ -2757,6 +2714,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options) : ClangC
         writer.WriteLine();
 
         WriteHandleDeclarations(writer);
+        WriteExtraHeaderDeclarations(writer);
 
         foreach (var function in Functions)
             WriteFunctionDeclaration(writer, function);
@@ -2764,13 +2722,26 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options) : ClangC
         writer.WriteLine("#ifdef __cplusplus");
         writer.WriteLine("}");
         writer.WriteLine("#endif");
-        return writer.ToString();
+    }
+
+    /// <summary>
+    /// 派生类扩展点：在通用转换头之后写出额外的 <c>#include</c> 指令。
+    /// </summary>
+    protected virtual void WriteExtraIncludes(TextWriter writer)
+    {
+    }
+
+    /// <summary>
+    /// 派生类扩展点：在句柄前置声明块之后、导出函数声明之前写出额外声明。
+    /// </summary>
+    protected virtual void WriteExtraHeaderDeclarations(TextWriter writer)
+    {
     }
 
     /// <summary>
     /// 统一的句柄前置声明块：每个句柄名只声明一次，已登记类型额外附上原生类型注释。
     /// </summary>
-    private void WriteHandleDeclarations(StringWriter writer)
+    private void WriteHandleDeclarations(TextWriter writer)
     {
         if (HandleDeclarations.Count is 0)
             return;
@@ -2798,23 +2769,17 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options) : ClangC
         writer.WriteLine();
     }
 
-    protected virtual void WriteFunctionDeclaration(StringWriter writer, ShimFunctionInfo function)
+    protected virtual void WriteFunctionDeclaration(TextWriter writer, ShimFunctionInfo function)
     {
-        using var line = CreateWriter();
-
-        // 必须带导出标记，否则 DLL 不产生导出表，C# 的 LibraryImport 运行时找不到入口
-        line.Write("CPP_SHIM_EXPORT ");
-        line.Write(function.ReturnCType);
-        line.Write(" CPP_SHIM_CALL ");
-        line.Write(function.Symbol);
-        line.Write('(');
-
-        // 自定义导出自带完整参数表；其余由函数签名推导
-        line.Write(function.Role is ShimRole.Extra && function.ExtraDeclaration is not null
+        writer.Write("CPP_SHIM_EXPORT ");
+        writer.Write(function.ReturnCType);
+        writer.Write(" CPP_SHIM_CALL ");
+        writer.Write(function.Symbol);
+        writer.Write('(');
+        writer.Write(function.Role is ShimRole.Extra && function.ExtraDeclaration is not null
             ? function.ExtraDeclaration
             : DeclarationParameters(function));
-        line.Write(");");
-        writer.WriteLine(line.ToString());
+        writer.WriteLine(");");
     }
 
     /// <summary>
@@ -2833,12 +2798,12 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options) : ClangC
 
         return parts.Count is 0 ? "void" : string.Join(", ", parts);
     }
+
     /// <summary>
-    /// 单个实现文件：先包含原始头文件让真实类型可见，再包含 shim 头文件取得导出声明。
+    /// 写出单个实现文件。
     /// </summary>
-    protected virtual string BuildSource(ShimLibrary library, ShimSource source)
+    protected virtual void WriteSource(TextWriter writer, ShimLibrary library, ShimSource source)
     {
-        using var writer = CreateWriter();
         writer.WriteLine("// 由 OBSharp.Interop.NativeBindGenerator 生成：C++ 类型的 C 导出层实现。");
         writer.WriteLine("// 所属库：" + library.Name + "，请勿手工修改。");
         writer.WriteLine("#include \"" + ShimOptions.NativeName + ".pch.h\"");
@@ -2847,11 +2812,9 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options) : ClangC
 
         foreach (var function in source.Functions)
             WriteFunctionDefinition(writer, function);
-
-        return writer.ToString();
     }
 
-    protected virtual void WriteFunctionDefinition(StringWriter writer, ShimFunctionInfo function)
+    protected virtual void WriteFunctionDefinition(TextWriter writer, ShimFunctionInfo function)
     {
         // 自定义导出的形参表来自派生类给出的原文
         string parameters = function.Role is ShimRole.Extra && function.ExtraDeclaration is not null
@@ -3052,32 +3015,21 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options) : ClangC
         => string.Join(", ", function.Parameters.Select(parameter => parameter.ToCppExpression));
 
     /// <summary>
-    /// 预编译头候选文件：按序包含全部原始头文件，顺序与 <c>.cpp</c> 的 preamble 一致。
+    /// 写出预编译头候选文件。
     /// </summary>
-    /// <remarks>
-    /// 这里保留调用方传入的路径形式（只把反斜杠换成正斜杠），以便 PCH 可以随项目一起移动；
-    /// 编译时通过 include 目录解析即可。
-    /// </remarks>
-    private string BuildPch()
+    private void WritePch(TextWriter writer)
     {
-        using var writer = CreateWriter();
         writer.WriteLine("// 由 OBSharp.Interop.NativeBindGenerator 生成的预编译头候选文件。");
         writer.WriteLine("#pragma once");
         writer.WriteLine();
 
         foreach (var header in ShimOptions.Headers)
             writer.WriteLine("#include \"" + IncludePath(header.FullName) + "\"");
-
-        return writer.ToString();
     }
 
     /// <summary>
     /// PCH 与实现文件 preamble 里的头文件路径。
     /// </summary>
-    /// <remarks>
-    /// 默认写绝对路径，保证任何构建系统都能直接解析；开启 <see cref="ICppShimGeneratorOptions.RelativeIncludes"/>
-    /// 后改写为相对 native 产物目录的形式，便于 ccache 等编译缓存在不同目录、不同机器之间复用。
-    /// </remarks>
     private string IncludePath(string header)
     {
         if (!ShimOptions.RelativeIncludes)
@@ -3090,23 +3042,16 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options) : ClangC
     }
 
     /// <summary>
-    /// CMake 清单：每个库一个共享库目标，并声明头文件搜索路径。
+    /// 写出 CMake 清单：每个库一个共享库目标。
     /// </summary>
-    /// <remarks>
-    /// 单个 PE 导出表上限是 65535 个符号，导出过多时按 <see cref="ICppShimGeneratorOptions.MaxExportsPerLibrary"/>
-    /// 拆成多个目标，避免链接或运行时失败。
-    /// </remarks>
-    protected virtual string BuildCMake(List<ShimLibrary> libraries)
+    protected virtual void WriteCMake(TextWriter writer, List<ShimLibrary> libraries)
     {
-        using var writer = CreateWriter();
         writer.WriteLine("# 由 OBSharp.Interop.NativeBindGenerator 生成，请勿手工修改。");
         writer.WriteLine("# 每个库一个共享库目标；C# 侧 LibraryImport 使用的库名与下列目标输出名一致。");
         writer.WriteLine();
 
-        // 显式库列表：下游无需靠 BUILDSYSTEM_TARGETS 反查就能知道清单建了哪些目标。
-        // 变量名把非字母数字统一替换为下划线，避免 Qt 目标名里的点号难以在 CMake 中引用
         string libraryVariable = LibraryListVariableName();
-        writer.WriteLine("set(" + libraryVariable + "");
+        writer.WriteLine("set(" + libraryVariable);
         foreach (var library in libraries)
             writer.WriteLine("    \"" + library.Name + "\"");
 
@@ -3116,7 +3061,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options) : ClangC
         foreach (var library in libraries)
         {
             string variable = "CPP_SHIM_SOURCES_" + library.Index.ToString(CultureInfo.InvariantCulture);
-            writer.WriteLine("set(" + variable + "");
+            writer.WriteLine("set(" + variable);
             foreach (var source in library.Sources)
                 writer.WriteLine("    \"${CMAKE_CURRENT_LIST_DIR}/" + SourceFileName(library, source, libraries.Count) + "\"");
 
@@ -3128,35 +3073,19 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options) : ClangC
             writer.WriteLine("set_target_properties(" + library.Name + " PROPERTIES OUTPUT_NAME \"" + library.Name + "\")");
             writer.WriteLine();
         }
-
-        return writer.ToString();
     }
 
     // ---- 文件 ----
 
-    private static void WriteTextFile(string path, string content)
+    private static StreamWriter CreateFileWriter(string path)
     {
-        using FileStream stream = new(path, FileMode.Create, FileAccess.Write, FileShare.Read);
-        using StreamWriter writer = new(stream, Utf8NoBom) { NewLine = "\r\n" };
-
-        bool first = true;
-        foreach (var line in content.AsSpan().EnumerateLines())
-        {
-            if (!first)
-                writer.WriteLine();
-
-            writer.Write(line);
-            first = false;
-        }
+        FileStream stream = new(path, FileMode.Create, FileAccess.Write, FileShare.Read);
+        return new(stream, Utf8NoBom) { NewLine = "\r\n" };
     }
 
     protected static StringWriter CreateWriter() => new() { NewLine = "\r\n" };
 
-    protected static string Normalize(string value) => value.ReplaceLineEndings("\r\n");
-
     // ---- 数据模型 ----
-
-    protected sealed record GeneratedFile(string Name, string Content);
 
     /// <summary>
     /// 一个共享库：承载不超过导出上限的符号集合。
