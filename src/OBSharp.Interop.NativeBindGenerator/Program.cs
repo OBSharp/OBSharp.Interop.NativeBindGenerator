@@ -4,11 +4,8 @@ using OBSharp.Interop.NativeBindGenerator.C;
 using OBSharp.Interop.NativeBindGenerator.Cpp;
 using OBSharp.Interop.NativeBindGenerator.Cpp.Qt;
 
-// 构建根命令：只声明描述与子命令，具体行为都在各子命令里。
-//
-// 用法：native-bind-generator <c|cpp|qt> [选项] -- [clang 参数]。
-// `--` 之后的所有参数原样交给 libclang，生成器不做任何内部处理；
-// 根命令与子命令都接受未匹配 token，那正是 clang 参数。
+// 用法：native-bind-generator <c|cpp|qt> [选项] -- [clang 参数]
+// `--` 之后的参数原样透传给 libclang。
 
 var c = new CCommand().Build();
 var cpp = new CppCommand().Build();
@@ -25,9 +22,7 @@ RootCommand root = new("从 C 与 C++ 头文件生成 C# P/Invoke 绑定。")
     },
 };
 
-// 解析器会把未知的长选项当成普通参数继续解析（与 clang 参数混在一起），拼错的选项因此可能被
-// 悄悄吞掉。这里在解析前单独挑出 `--` 之前不存在的长选项，避免删除或拼错的长选项被 --header
-// 当成头文件路径。
+// 在解析前挑出 `--` 之前未注册的长选项，避免被误当成普通参数
 if (FindUnknownOptions(args, [c, cpp, qt]) is { Length: not 0 } unknownOptions)
 {
     Console.Error.WriteLine("未识别的选项：" + string.Join(' ', unknownOptions));

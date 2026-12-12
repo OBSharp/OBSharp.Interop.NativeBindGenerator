@@ -22,6 +22,8 @@ namespace OBSharp.Interop.NativeBindGenerator.Cpp;
 /// </remarks>
 public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnlyList<string> clangArguments) : ClangCollector
 {
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
     protected ICppShimGeneratorOptions ShimOptions { get; } = options;
 
     /// <summary>
@@ -1200,34 +1202,31 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     ];
 
     /// <summary>
-    /// 类型名是否含编译器/标准库保留标识符（任一段以双下划线开头，如 <c>__tile1024i_str</c>）。
+    /// 类型名是否含编译器/标准库保留标识符（任一段以双下划线开头）。
     /// </summary>
     private static bool IsReservedTypeName(CXCursor declaration)
-        => QualifiedName(declaration)
-            .Split("::", StringSplitOptions.RemoveEmptyEntries)
-            .Any(segment => segment.StartsWith("__", StringComparison.Ordinal));
+        => HasReservedSegment(QualifiedName(declaration).AsSpan());
 
     /// <summary>
-    /// 按值或按引用使用的记录是否以保留标识符命名。
+    /// 按值或按引用使用的记录是否以保留标识符命名（指针作为不透明句柄放行）。
     /// </summary>
-    /// <remarks>
-    /// <see cref="IsReservedTypeName"/> 只在类型登记阶段过滤顶层声明，管不到形参与返回值：
-    /// aarch64 Linux 的 <c>va_list</c> 会以 <c>std::__va_list</c> 的记录形态出现在 <c>qvsnprintf</c>
-    /// 的形参位，按值接入时 shim 必须把这个名字写进源码，而它在该平台根本不存在可见类型
-    /// （"<c>__va_list</c> in namespace <c>std</c> does not name a type"）。这类记录无法跨 FFI 表达，
-    /// 只能整条导出跳过。
-    /// 指针不参与判断：<c>GLsync</c> 就是 <c>struct __GLsync*</c>，名字虽属保留族但是合法的不透明句柄，
-    /// 指针位不会把记录名写进 shim，按指针过滤会连带砍掉 OpenGL 的全部同步对象导出。
-    /// </remarks>
     private static bool IsReservedIdentifierRecord(CXType type)
     {
         var shape = PeelReference(Canonical(type));
-        if (shape.kind is not CXTypeKind.CXType_Record)
-            return false;
+        return shape.kind is CXTypeKind.CXType_Record
+            && HasReservedSegment(QualifiedName(shape.Declaration).AsSpan());
+    }
 
-        return QualifiedName(shape.Declaration)
-            .Split("::", StringSplitOptions.RemoveEmptyEntries)
-            .Any(segment => segment.StartsWith("__", StringComparison.Ordinal));
+    private static bool HasReservedSegment(ReadOnlySpan<char> qualifiedName)
+    {
+        foreach (var range in qualifiedName.Split("::"))
+        {
+            var segment = qualifiedName[range];
+            if (segment.Length is not 0 && segment.StartsWith("__", StringComparison.Ordinal))
+                return true;
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -1751,19 +1750,16 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// <summary>
     /// 去掉类型拼写开头的 <c>const</c> / <c>volatile</c> 限定词。
     /// </summary>
-    /// <remarks>
-    /// 只处理前缀，不碰实参列表里的限定（<c>const T*</c> 指针目标在实参里是合法且有意义的）。
-    /// </remarks>
     private static string StripQualifiers(string spelling)
     {
-        string current = spelling.TrimStart();
+        ReadOnlySpan<char> current = spelling.AsSpan().TrimStart();
         bool stripped = true;
         while (stripped)
         {
             stripped = false;
             foreach (string qualifier in (string[])["const ", "volatile "])
             {
-                if (current.StartsWith(qualifier, StringComparison.Ordinal) is false)
+                if (!current.StartsWith(qualifier, StringComparison.Ordinal))
                     continue;
 
                 current = current[qualifier.Length..].TrimStart();
@@ -1771,7 +1767,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
             }
         }
 
-        return current;
+        return current.Length == spelling.Length ? spelling : current.ToString();
     }
 
     /// <summary>
@@ -2391,18 +2387,20 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     }
 
     /// <summary>
-    /// 形参表里是否声明了某个名字（形参形如 <c>类型 名字</c>，名字取最后一个标识符）。
+    /// 形参表里是否声明了指定名字（取每段最后一个以空格分隔的标识符）。
     /// </summary>
     private static bool DeclaresParameter(string parameterList, string name)
     {
-        foreach (string part in parameterList.Split(','))
+        ReadOnlySpan<char> span = parameterList.AsSpan();
+        foreach (var range in span.Split(','))
         {
-            string text = part.Trim();
+            ReadOnlySpan<char> text = span[range].Trim();
             if (text.Length is 0 || text is "void")
                 continue;
 
-            string[] words = [.. text.Split(' ', StringSplitOptions.RemoveEmptyEntries)];
-            if (words.Length is not 0 && words[^1] == name)
+            int lastSpace = text.LastIndexOf(' ');
+            ReadOnlySpan<char> parameterName = lastSpace < 0 ? text : text[(lastSpace + 1)..];
+            if (parameterName.SequenceEqual(name.AsSpan()))
                 return true;
         }
 
@@ -2911,8 +2909,13 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         // 自定义导出：实现体由派生类给出，这里只负责包裹函数外壳
         if (function.Role is ShimRole.Extra && function.ExtraBody is not null)
         {
-            foreach (string line in Normalize(function.ExtraBody).Split("\r\n"))
-                writer.WriteLine(line.Length is 0 ? line : "    " + line);
+            foreach (var line in function.ExtraBody.AsSpan().EnumerateLines())
+            {
+                if (line.Length is not 0)
+                    writer.Write("    ");
+
+                writer.WriteLine(line);
+            }
 
             writer.WriteLine("}");
             writer.WriteLine();
@@ -3173,14 +3176,21 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     // ---- 文件 ----
 
     private static void WriteTextFile(string path, string content)
-        => File.WriteAllText(
-            path,
-            Normalize(content),
-            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+    {
+        using FileStream stream = new(path, FileMode.Create, FileAccess.Write, FileShare.Read);
+        using StreamWriter writer = new(stream, Utf8NoBom) { NewLine = "\r\n" };
 
-    /// <summary>
-    /// 创建换行符固定为 CRLF 的写入器。
-    /// </summary>
+        bool first = true;
+        foreach (var line in content.AsSpan().EnumerateLines())
+        {
+            if (!first)
+                writer.WriteLine();
+
+            writer.Write(line);
+            first = false;
+        }
+    }
+
     protected static StringWriter CreateWriter() => new() { NewLine = "\r\n" };
 
     protected static string Normalize(string value) => value.ReplaceLineEndings("\r\n");

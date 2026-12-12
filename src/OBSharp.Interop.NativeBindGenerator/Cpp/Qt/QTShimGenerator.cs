@@ -383,7 +383,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
         if (name.StartsWith("operator", StringComparison.Ordinal) is false)
             return name;
 
-        string operation = name["operator".Length..].Trim();
+        ReadOnlySpan<char> operation = name.AsSpan("operator".Length).Trim();
         string suffix = operation switch
         {
             "=" => "assign",
@@ -746,7 +746,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
     /// </summary>
     private static bool IsQString(CXType canonical)
     {
-        string spelling = canonical.Spelling.ToString().Trim();
+        ReadOnlySpan<char> spelling = canonical.Spelling.ToString().AsSpan().Trim();
         while (spelling.StartsWith("const ", StringComparison.Ordinal))
             spelling = spelling["const ".Length..].TrimStart();
 

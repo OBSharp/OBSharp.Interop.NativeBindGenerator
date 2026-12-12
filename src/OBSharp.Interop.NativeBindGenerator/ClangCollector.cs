@@ -10,11 +10,8 @@ namespace OBSharp.Interop.NativeBindGenerator;
 public closed class ClangCollector
 {
     /// <summary>
-    /// 收集函数声明
+    /// 收集函数声明。
     /// </summary>
-    /// <param name="translationUnit"></param>
-    /// <param name="cMode">是否仅收集 C 导出函数</param>
-    /// <returns></returns>
     protected unsafe IReadOnlyList<CXCursor> CollectFunctions(CXTranslationUnit translationUnit, bool cMode)
     {
         VisitorContext context = new(this, []);
@@ -22,8 +19,6 @@ public closed class ClangCollector
 
         try
         {
-            CXClientData clientData = new((nint)handle);
-
             translationUnit.Cursor.VisitChildren(
                 cMode
                     ? &CExportFunctionVisitor
@@ -175,15 +170,8 @@ public closed class ClangCollector
     }
 
     /// <summary>
-    /// 收集顶层常量声明，包括 <c>const</c> 限定的变量与具名枚举项。
+    /// 收集顶层常量声明（<c>const</c> 变量与具名枚举项），按 <see cref="SourceFiles"/> 过滤来源。
     /// </summary>
-    /// <remarks>
-    /// 只接受来自 <see cref="SourceFiles"/> 的声明：shim 头文件会 include 标准库与转换头，
-    /// 其常量（<c>nothrow</c>、<c>_MM_BROADCAST*</c> 等）数量可达上千个，全部当作候选会让后续类型解析失去意义。
-    /// 未设置 <see cref="SourceFiles"/> 时不做来源过滤。
-    /// </remarks>
-    /// <param name="translationUnit">已构建的翻译单元</param>
-    /// <returns>常量声明列表</returns>
     protected unsafe IReadOnlyList<CXCursor> CollectConstants(CXTranslationUnit translationUnit)
     {
         VisitorContext context = new(this, []);
@@ -205,21 +193,13 @@ public closed class ClangCollector
     }
 
     /// <summary>
-    /// 允许收集声明来源的文件；为空表示不做来源过滤。
+    /// 允许收集声明来源的文件；为空时不过滤。
     /// </summary>
-    /// <remarks>
-    /// 由调用方在解析前设置一次，避免标准库与被包含的实现头里的常量进入导出列表。
-    /// </remarks>
     internal IReadOnlyList<FileInfo>? SourceFiles { get; init; }
 
     /// <summary>
-    /// 把系统头（<c>-isystem</c>）里的声明当成外部库：此时不收集它们的导出函数。
+    /// 是否排除系统头（<c>-isystem</c>）中的导出声明。
     /// </summary>
-    /// <remarks>
-    /// 同一个翻译单元里有两个库时，调用方把不属于本库的头文件目录用 <c>-isystem</c> 传入，
-    /// 外部库的导出就不再进入本趟产物；类型的处理见 <c>CBindingGenerator</c> 的外部库引用逻辑。
-    /// 默认关闭，普通用途下系统头里本来就没有本库的声明。
-    /// </remarks>
     internal bool ExcludeSystemHeaders { get; init; }
 
     /// <summary>
@@ -251,7 +231,7 @@ public closed class ClangCollector
         return false;
     }
 
-    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static unsafe CXChildVisitResult ConstantVisitor(CXCursor cursor, CXCursor parent, void* clientData)
     {
         if (GCHandle.FromIntPtr((nint)clientData).Target is not VisitorContext context)
@@ -271,7 +251,7 @@ public closed class ClangCollector
         }
     }
 
-    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static unsafe CXChildVisitResult CExportFunctionVisitor(CXCursor cursor, CXCursor parent, void* clientData)
     {
         if (GCHandle.FromIntPtr((nint)clientData).Target is not VisitorContext context)
@@ -279,11 +259,7 @@ public closed class ClangCollector
 
         try
         {
-            // 只收集真正带导出标记的声明：__declspec(dllexport) 与 __attribute__((visibility("default")))。
-            // 没有导出标记的函数不会进入 DLL 导出表，若为它生成绑定，运行时必然抛 EntryPointNotFoundException。
-            // 开启 ExcludeSystemHeaders 时，系统头里的导出属于外部库，同样不收集。
-            // 这里不按符号名前缀过滤：Qt 的 qt_shim_disconnect 这类导出并不带类前缀，
-            // 而 shim 头文件里唯一带导出标记的声明就是它自己写出来的那些。
+            // 仅收集带导出标记的 extern "C" 函数
             if (cursor.kind is CXCursorKind.CXCursor_DLLExport)
             {
                 if (IsExternCFunction(parent) && context.Collector.IsOwnedDeclaration(parent))
@@ -304,7 +280,7 @@ public closed class ClangCollector
         }
     }
 
-    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static unsafe CXChildVisitResult CppFunctionVisitor(CXCursor cursor, CXCursor parent, void* clientData)
     {
         if (GCHandle.FromIntPtr((nint)clientData).Target is not VisitorContext context)

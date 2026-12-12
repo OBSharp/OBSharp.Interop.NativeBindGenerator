@@ -4,13 +4,8 @@ using System.Xml.Linq;
 namespace OBSharp.Interop.NativeBindGenerator;
 
 /// <summary>
-/// 预加载 libclang 与 libClangSharp 原生库。
+/// 预加载 libclang 原生库。
 /// </summary>
-/// <remarks>
-/// 构建配置未声明 RuntimeIdentifiers 时 deps.json 不含原生资产，ClangSharp 默认解析器找不到它们；
-/// 这里按全路径从 NuGet 包缓存加载，之后按基名匹配即可命中。
-/// 不能改用 SetDllImportResolver：ClangSharp.Interop 的静态构造也注册解析器，重复注册会抛异常。
-/// </remarks>
 internal static class LibClangLoader
 {
     private static IntPtr s_libClang;

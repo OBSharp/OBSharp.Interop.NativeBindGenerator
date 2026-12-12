@@ -7,6 +7,7 @@ namespace OBSharp.Interop.NativeBindGenerator.Wrap;
 /// </summary>
 public sealed class CSharpWrapGenerator(CSharpWrapGeneratorOptions options)
 {
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
     /// <summary>
     /// 生成一个封装方法。
     /// </summary>
@@ -55,16 +56,9 @@ public sealed class CSharpWrapGenerator(CSharpWrapGeneratorOptions options)
     }
 
     /// <summary>
-    /// 把宿主的全部封装成员按 <see cref="CSharpWrapGeneratorOptions.MethodsPerFile"/> 拆分写盘；
-    /// 文件级辅助声明（例如信号连接的回调上下文 <c>file</c> 类型）只追加到<strong>首个</strong>文件的类定义之后。
+    /// 将宿主的封装成员按 <see cref="CSharpWrapGeneratorOptions.MethodsPerFile"/> 拆分流式写盘。
+    /// 文件级辅助声明仅追加到首个文件末尾。
     /// </summary>
-    /// <param name="hostName">宿主类型名。</param>
-    /// <param name="kind">宿主形态。</param>
-    /// <param name="members">封装成员源码。</param>
-    /// <param name="fileScopedDeclarations">
-    /// 需要与宿主同文件、写在宿主声明之后（<c>file</c> 类型只能出现在文件顶层）的声明；
-    /// 为空或为 null 时与逐个写成员的行为一致。
-    /// </param>
     public void WriteHostFiles(
         string hostName,
         WrapHostKind kind,
@@ -79,7 +73,7 @@ public sealed class CSharpWrapGenerator(CSharpWrapGeneratorOptions options)
         for (int offset = 0; offset < members.Count; offset += options.MethodsPerFile)
         {
             part++;
-            using var file = CreateWriter();
+            using var file = CreateFileWriter($"{hostName}.g.{part}.cs");
             file.Write(header);
             file.WriteLine(PartialDeclaration(hostName, kind));
             file.WriteLine("{");
@@ -95,19 +89,16 @@ public sealed class CSharpWrapGenerator(CSharpWrapGeneratorOptions options)
             file.WriteLine();
             file.Write("}");
 
-            // 文件级辅助声明必须在宿主声明的大括号之外：file 类型只能站在命名空间下，
-            // 落在类型内部会被编译器拒绝（CS9054）
+            // file 类型只能出现在命名空间顶层（CS9054）
             if (part is 1 && fileScopedDeclarations is { Count: > 0 })
             {
                 foreach (string declaration in fileScopedDeclarations)
                 {
                     file.WriteLine();
                     file.WriteLine();
-                    file.Write(Normalize(declaration));
+                    WriteNormalized(file, declaration);
                 }
             }
-
-            WriteFile($"{hostName}.g.{part}.cs", file.ToString());
         }
     }
 
@@ -134,7 +125,7 @@ public sealed class CSharpWrapGenerator(CSharpWrapGeneratorOptions options)
             || function.SpanReturn is not null
             || function.FixedPointers.Count is not 0;
 
-    private static void WriteBlockBody(StringWriter writer, WrapFunction function, string call)
+    private static void WriteBlockBody(TextWriter writer, WrapFunction function, string call)
     {
         if (function.SpanReturn is { } spanReturn)
         {
@@ -173,7 +164,7 @@ public sealed class CSharpWrapGenerator(CSharpWrapGeneratorOptions options)
         return $"{spanReturn.PointerLocal} is null ? default : new {spanType}({spanReturn.PointerLocal}, checked((int){spanReturn.CountLocal}))";
     }
 
-    private static void WriteAccessor(StringWriter writer, string keyword, WrapFunction accessor, string? valueArgument)
+    private static void WriteAccessor(TextWriter writer, string keyword, WrapFunction accessor, string? valueArgument)
     {
         string call = BuildCall(accessor, valueArgument);
 
@@ -265,7 +256,7 @@ public sealed class CSharpWrapGenerator(CSharpWrapGeneratorOptions options)
     private static string JoinComments(IReadOnlyList<string> comments, string member)
         => comments.Count is 0 ? member : string.Join("\r\n", comments) + "\r\n" + member;
 
-    private static void WriteComments(StringWriter writer, IReadOnlyList<string> comments)
+    private static void WriteComments(TextWriter writer, IReadOnlyList<string> comments)
     {
         foreach (string comment in comments)
             writer.WriteLine(comment);
@@ -308,33 +299,41 @@ public sealed class CSharpWrapGenerator(CSharpWrapGeneratorOptions options)
             _ => $"public unsafe partial class {hostName}",
         };
 
-    private static void WriteIndented(StringWriter writer, string source, int spaces)
+    private static void WriteIndented(TextWriter writer, ReadOnlySpan<char> source, int spaces)
     {
         string padding = new(' ', spaces);
-        foreach (string line in Normalize(source).ReplaceLineEndings("\n").Split('\n'))
-            writer.WriteLine(line.Length is 0 ? line : padding + line);
+        foreach (var line in source.EnumerateLines())
+        {
+            if (line.Length is not 0)
+                writer.Write(padding);
+
+            writer.WriteLine(line);
+        }
     }
 
-    /// <summary>
-    /// 用文件流写入生成结果，避免一次性把大文件读入内存后整体落盘。
-    /// </summary>
-    private void WriteFile(string fileName, string content)
+    private static void WriteNormalized(TextWriter writer, ReadOnlySpan<char> source)
     {
-        using FileStream stream = new(
+        bool first = true;
+        foreach (var line in source.EnumerateLines())
+        {
+            if (!first)
+                writer.WriteLine();
+
+            writer.Write(line);
+            first = false;
+        }
+    }
+
+    private StreamWriter CreateFileWriter(string fileName)
+    {
+        FileStream stream = new(
             Path.Combine(options.Output.FullName, fileName),
             FileMode.Create,
             FileAccess.Write,
             FileShare.Read);
 
-        byte[] bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(Normalize(content));
-        stream.Write(bytes);
-        stream.Flush();
+        return new(stream, Utf8NoBom) { NewLine = "\r\n" };
     }
 
-    /// <summary>
-    /// 创建换行符固定为 CRLF 的写入器，保证生成结果不随平台变化。
-    /// </summary>
     private static StringWriter CreateWriter() => new() { NewLine = "\r\n" };
-
-    private static string Normalize(string value) => value.ReplaceLineEndings("\r\n");
 }

@@ -19,6 +19,8 @@ namespace OBSharp.Interop.NativeBindGenerator.C;
 /// </remarks>
 public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollector
 {
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
     private readonly Dictionary<string, string> _typeNameMap = new(options.TypeMap, StringComparer.Ordinal);
 
     /// <summary>
@@ -313,23 +315,22 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
 
     /// <summary>
-    /// 读取清单，建「符号 → 库名」表。
+    /// 流式读取清单，建立「符号 → 库名」表。
     /// </summary>
-    /// <remarks>
-    /// 逐行在 <see cref="ReadOnlySpan{T}"/> 上切片分析：去空白、判断注释、找分隔符都只产生视图，
-    /// 不分配字符串。只有最终要存进字典的符号与库名各建一个字符串，因为字典的键值必须长期存活。
-    /// </remarks>
     private void LoadLibraryManifest()
     {
         if (options.LibraryManifest is null || options.LibraryManifest.Exists is false)
             return;
 
-        foreach (string raw in File.ReadAllLines(options.LibraryManifest.FullName))
+        foreach (string raw in File.ReadLines(options.LibraryManifest.FullName))
         {
-            ReadOnlySpan<char> line = raw;
-            var trimmed = line.Trim();
-            if (trimmed.Length is 0 || trimmed.StartsWith('#') || trimmed.StartsWith("//", StringComparison.Ordinal))
+            ReadOnlySpan<char> trimmed = raw.AsSpan().Trim();
+            if (trimmed.Length is 0
+                || trimmed.StartsWith('#')
+                || trimmed.StartsWith("//", StringComparison.Ordinal))
+            {
                 continue;
+            }
 
             int separator = trimmed.LastIndexOf('\t');
             if (separator <= 0 || separator >= trimmed.Length - 1)
@@ -338,8 +339,8 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             if (separator <= 0 || separator >= trimmed.Length - 1)
                 continue;
 
-            var library = trimmed[..separator].Trim();
-            var symbol = trimmed[(separator + 1)..].Trim();
+            ReadOnlySpan<char> library = trimmed[..separator].Trim();
+            ReadOnlySpan<char> symbol = trimmed[(separator + 1)..].Trim();
             if (library.Length is 0 || symbol.Length is 0)
                 continue;
 
@@ -1275,7 +1276,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             if (count is <= 0 or > 1_000_000)
                 throw new NotSupportedException($"数组 {fieldName} 的长度 {count} 无法生成 InlineArray");
 
-            string bufferName = AllocateTypeName($"{owner}_{fieldName.TrimStart('@')}_buffer", "Buffer");
+            string bufferName = AllocateTypeName($"{owner}_{fieldName.AsSpan().TrimStart('@')}_buffer", "Buffer");
             // 多维数组的元素本身也是定长数组，需要继续生成嵌套的缓冲区类型
             string element = MapFieldType(shape.ArrayElementType, bufferName, "Element");
 
@@ -1350,9 +1351,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         writer.Write(" : ");
         writer.WriteLine(underlyingName);
         writer.WriteLine("{");
-        foreach (string line in members.ToString().ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries))
-            writer.WriteLine(line);
-
+        WriteNonEmptyLines(writer, members.ToString().AsSpan());
         writer.Write("}");
         return writer.ToString();
     }
@@ -1371,8 +1370,6 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         {
             var constant = definition.GetEnumerator((uint)i);
             string nativeName = constant.Spelling.ToString();
-            // 成员名在托管理解上是「这组常量里本枚举自己那一部分」：
-            // 去掉公共前缀，剩下的 SHOUTING_SNAKE_CASE 才是成员含义（LOG_ERROR → Error）
             string memberSuffix = nativeName.Length > prefix.Length ? nativeName[prefix.Length..] : nativeName;
             string value = unsigned
                 ? constant.EnumConstantDeclUnsignedValue.ToString(CultureInfo.InvariantCulture)
@@ -1392,9 +1389,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         writer.Write(" : ");
         writer.WriteLine(underlyingName);
         writer.WriteLine("{");
-        foreach (string line in members.ToString().ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries))
-            writer.WriteLine(line);
-
+        WriteNonEmptyLines(writer, members.ToString().AsSpan());
         writer.Write("}");
         return writer.ToString();
     }
@@ -1801,16 +1796,13 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     }
 
     /// <summary>
-    /// 剥掉声明属性（<c>__declspec(...)</c> / <c>__attribute__(...)</c>）后取记录名。
+    /// 剥掉声明属性（<c>__declspec(...)</c> / <c>__attribute__(...)</c>）后返回记录名。
     /// </summary>
-    /// <remarks>
-    /// 生成器的导出宏在 MSVC 兼容模式下会展开成 <c>__declspec(dllexport)</c>，clang 把这段前缀
-    /// 原样留在类型拼写里（<c>__declspec(dllexport) qt_shim_connection *</c>）。
-    /// 括号内的逗号与参数也要一并剥掉，因此按括号配对扫描而不是简单替换。
-    /// </remarks>
     private static string StripDeclarationAttributes(string spelling)
     {
-        string value = spelling.Trim();
+        ReadOnlySpan<char> value = spelling.AsSpan().Trim();
+        bool modified = false;
+
         foreach (string attribute in (string[])["__declspec(", "__attribute__(", "__attribute ("])
         {
             int index = value.IndexOf(attribute, StringComparison.Ordinal);
@@ -1827,12 +1819,13 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
                 }
 
                 int cut = end < value.Length ? end + 1 : value.Length;
-                value = (value[..index] + value[cut..]).Trim();
+                value = string.Concat(value[..index], value[cut..]).AsSpan().Trim();
+                modified = true;
                 index = value.IndexOf(attribute, StringComparison.Ordinal);
             }
         }
 
-        return value;
+        return modified || value.Length != spelling.Length ? value.ToString() : spelling;
     }
 
     // ---- 函数分析 ----
@@ -3206,7 +3199,12 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
         // 阶段 1：类型定义
         foreach ((string name, string source) in _typeSources.OrderBy(entry => entry.Key, StringComparer.Ordinal))
-            WriteFile(options.TypeDefinitionOutput, name + ".g.d.cs", header + Normalize(source) + "\r\n");
+        {
+            using var file = CreateFileWriter(options.TypeDefinitionOutput, name + ".g.d.cs");
+            file.Write(header);
+            WriteNormalizedLines(file, source.AsSpan());
+            file.WriteLine();
+        }
 
         // 阶段 2 写导入，阶段 3 交由 CSharpWrapGenerator 写托管封装，常量另起文件
         foreach (var host in EnumerateHosts())
@@ -3281,7 +3279,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         for (int offset = 0; offset < members.Count; offset += options.MethodsPerFile)
         {
             part++;
-            using var file = CreateWriter();
+            using var file = CreateFileWriter(directory, $"{host.Name}{suffix}{part}.cs");
             file.Write(header);
             file.WriteLine(PartialDeclaration(host));
             file.WriteLine("{");
@@ -3296,15 +3294,41 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
             file.WriteLine();
             file.Write("}");
-            WriteFile(directory, $"{host.Name}{suffix}{part}.cs", file.ToString());
         }
     }
 
-    private static void WriteIndented(StringWriter writer, string source, int spaces)
+    private static void WriteIndented(TextWriter writer, ReadOnlySpan<char> source, int spaces)
     {
         string padding = new(' ', spaces);
-        foreach (string line in Normalize(source).ReplaceLineEndings("\n").Split('\n'))
-            writer.WriteLine(line.Length is 0 ? line : padding + line);
+        foreach (var line in source.EnumerateLines())
+        {
+            if (line.Length is not 0)
+                writer.Write(padding);
+
+            writer.WriteLine(line);
+        }
+    }
+
+    private static void WriteNormalizedLines(TextWriter writer, ReadOnlySpan<char> source)
+    {
+        bool first = true;
+        foreach (var line in source.EnumerateLines())
+        {
+            if (!first)
+                writer.WriteLine();
+
+            writer.Write(line);
+            first = false;
+        }
+    }
+
+    private static void WriteNonEmptyLines(TextWriter writer, ReadOnlySpan<char> source)
+    {
+        foreach (var line in source.EnumerateLines())
+        {
+            if (line.Length is not 0)
+                writer.WriteLine(line);
+        }
     }
 
     private static string PartialDeclaration(HostInfo host)
@@ -3352,27 +3376,20 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     }
 
     /// <summary>
-    /// 用文件流写入生成结果，避免整体读入内存后再落盘。
+    /// 创建 UTF-8 无 BOM、换行固定为 CRLF 的文件写入器。
     /// </summary>
-    private static void WriteFile(DirectoryInfo directory, string fileName, string content)
+    private static StreamWriter CreateFileWriter(DirectoryInfo directory, string fileName)
     {
-        using FileStream stream = new(
+        FileStream stream = new(
             Path.Combine(directory.FullName, fileName),
             FileMode.Create,
             FileAccess.Write,
             FileShare.Read);
 
-        byte[] bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(Normalize(content));
-        stream.Write(bytes);
-        stream.Flush();
+        return new(stream, Utf8NoBom) { NewLine = "\r\n" };
     }
 
-    /// <summary>
-    /// 创建换行符固定为 CRLF 的写入器，保证生成结果不随平台变化。
-    /// </summary>
     private protected static StringWriter CreateWriter() => new() { NewLine = "\r\n" };
-
-    private static string Normalize(string value) => value.ReplaceLineEndings("\r\n");
 
     private static string Escape(string value)
         => value.Replace("\\", "\\\\", StringComparison.Ordinal)

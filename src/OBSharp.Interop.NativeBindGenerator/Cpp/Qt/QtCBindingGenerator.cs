@@ -310,7 +310,7 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
         using var writer = CreateWriter();
 
         string contextType = "_" + connection.HandleName + EscapeIdentifier(memberName) + "Context";
-        string forwardName = contextType.TrimStart('_') + "Forward";
+        string forwardName = string.Concat(contextType.AsSpan().TrimStart('_'), "Forward");
         string handleType = connection.HandleName;
         string handlerType = "global::System.EventHandler<" + eventArgsType + ">";
         // 事件源就是宿主自身：原生把连接时传入的 self 视作信号发出者
@@ -575,7 +575,7 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
     /// 也不能静默丢弃，因此交给进程兜底事件。
     /// </remarks>
     private static void WriteConnectionForwarder(
-        StringWriter writer,
+        TextWriter writer,
         ConnectionExport connection,
         List<CallbackParameter> parameters,
         string contextType,
