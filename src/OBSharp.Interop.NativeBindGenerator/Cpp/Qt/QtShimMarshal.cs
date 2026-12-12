@@ -1,6 +1,6 @@
 using System.Text;
 
-namespace OBSharp.Interop.NativeBindGenerator;
+namespace OBSharp.Interop.NativeBindGenerator.Cpp.Qt;
 
 /// <summary>
 /// <see cref="Cpp.Qt.QTShimGenerator"/> 使用的 Qt 类型转换头（<c>qt_shim_marshal.hpp</c>）。

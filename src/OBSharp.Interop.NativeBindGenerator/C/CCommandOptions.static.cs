@@ -261,7 +261,7 @@ public sealed partial record class CCommandOptions
         var map = CreateDefaultTypeMap();
         foreach (var token in result.Tokens)
         {
-            ReadOnlySpan<char> entry = token.Value.AsSpan();
+            var entry = token.Value.AsSpan();
             int separator = entry.IndexOf('=');
             if (separator < 0)
             {
@@ -269,14 +269,14 @@ public sealed partial record class CCommandOptions
                 continue;
             }
 
-            ReadOnlySpan<char> native = entry[..separator].Trim();
+            var native = entry[..separator].Trim();
             if (native.Length is 0)
             {
                 result.AddError($"--map-type 的原生类型不能为空：{token.Value}");
                 continue;
             }
 
-            ReadOnlySpan<char> managed = entry[(separator + 1)..].Trim();
+            var managed = entry[(separator + 1)..].Trim();
             if (managed.Length is 0)
             {
                 result.AddError($"--map-type 的托管类型不能为空：{token.Value}");

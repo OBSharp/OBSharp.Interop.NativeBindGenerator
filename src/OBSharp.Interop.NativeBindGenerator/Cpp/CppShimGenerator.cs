@@ -20,19 +20,11 @@ namespace OBSharp.Interop.NativeBindGenerator.Cpp;
 /// 派生类（如 <c>QTShimGenerator</c>）通过覆盖 <see cref="SkipMember"/>、<see cref="ScalarCType"/>、
 /// <see cref="BuildToCppExpression"/> 等钩子实现框架特化，而不必复制整套发现与输出逻辑。
 /// </remarks>
-public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnlyList<string> clangArguments) : ClangCollector
+public partial class CppShimGenerator(ICppShimGeneratorOptions options) : ClangCollector
 {
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     protected ICppShimGeneratorOptions ShimOptions { get; } = options;
-
-    /// <summary>
-    /// 原样传给 clang 的参数（<c>--</c> 之后的全部内容）。
-    /// </summary>
-    /// <remarks>
-    /// 不属于任何一条命令行选项，由命令在执行时传入，因此不放进 <see cref="ICppShimGeneratorOptions"/>。
-    /// </remarks>
-    private IReadOnlyList<string> PassthroughArguments { get; } = clangArguments;
 
     protected List<ShimTypeInfo> Types { get; } = [];
     protected List<ShimFunctionInfo> Functions { get; } = [];
@@ -49,22 +41,6 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </summary>
     protected HashSet<string> HandleDeclarations { get; } = [with(StringComparer.Ordinal)];
     protected List<GeneratedFile> Files { get; } = [];
-
-    // ---- 解析 ----
-
-    private CXTranslationUnit ParseUnit(CXIndex index, string path)
-        => CXTranslationUnit.Parse(
-            index,
-            path,
-            ClangArguments(),
-            default,
-            CXTranslationUnit_Flags.CXTranslationUnit_SkipFunctionBodies);
-
-    private ReadOnlySpan<string> ClangArguments()
-    {
-        List<string> arguments = [.. PassthroughArguments];
-        return arguments.ToArray();
-    }
 
     /// <summary>
     /// 收集顶层声明；<c>extern "C"</c> 块内的声明按层级展开，与普通顶层声明同等看待。
@@ -124,7 +100,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     {
         foreach (var declaration in declarations)
         {
-            if (IsRecordDeclaration(declaration) is false)
+            if (!IsRecordDeclaration(declaration))
                 continue;
 
             AddType(declaration);
@@ -148,7 +124,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         if (IsSystemHeaderType(declaration) || IsReservedTypeName(declaration))
             return;
 
-        if (IsAccessible(declaration) is false)
+        if (!IsAccessible(declaration))
             return;
 
         // 未实例化的类模板本身不是类型：既不能 `new`，也不能在 C++ 侧以裸名出现（C2955）。
@@ -158,7 +134,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
 
         // 类型对调用方不可见时（private/protected 嵌套 struct/enum，或其模板实参不可见）不登记：
         // 否则会生成 `new QList<QInputMethodQueryEvent::QueryPair>(size)` 这类在 C++ 侧无法访问的名字
-        if (IsTypeVisible(declaration.Type) is false)
+        if (!IsTypeVisible(declaration.Type))
             return;
 
         // 模板实例的实参必须能给出完整定义：只声明不定义的 *Private 类型作实参时，
@@ -269,10 +245,10 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
             return false;
 
         var declaration = shape.Declaration;
-        if (declaration.Definition.IsNull is false)
+        if (!declaration.Definition.IsNull)
             return false;
 
-        return IsNestedInTemplateInstance(declaration) is false;
+        return !IsNestedInTemplateInstance(declaration);
     }
 
     /// <summary>
@@ -280,7 +256,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </summary>
     private static bool IsNestedInTemplateInstance(CXCursor declaration)
     {
-        for (var parent = declaration.SemanticParent; parent.IsNull is false; parent = parent.SemanticParent)
+        for (var parent = declaration.SemanticParent; !parent.IsNull; parent = parent.SemanticParent)
         {
             if (parent.Type.NumTemplateArguments > 0)
                 return true;
@@ -410,7 +386,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
 
         // 对调用方不可见的类型（private/protected 的嵌套类、enum、辅助声明）不能出现在 C 侧：
         // 即使只是拿它的指针，C 端也会因为命名空间可见性报 C2248（QLibrary::LoadStatusTag 就是这样）
-        if (IsVisibleToCaller(declaration) is false)
+        if (!IsVisibleToCaller(declaration))
             return null;
 
         if (IsUninstantiatedTemplate(declaration))
@@ -542,7 +518,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
             if (declaration.kind is not CXCursorKind.CXCursor_FunctionDecl)
                 continue;
 
-            if (IsAccessible(declaration) is false)
+            if (!IsAccessible(declaration))
                 continue;
 
             AppendFreeFunction(declaration);
@@ -584,7 +560,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
             if (SkipMember(ctor))
                 continue;
 
-            if (IsSupportedReturn(ctor.ResultType) is false && ctor.ResultType.kind is not CXTypeKind.CXType_Void)
+            if (!IsSupportedReturn(ctor.ResultType) && ctor.ResultType.kind is not CXTypeKind.CXType_Void)
                 continue;
 
             if (RequiresDefaultConstructibleElement(type, ctor))
@@ -607,10 +583,8 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         // 否则补出来的 `new X()` 无法链接（QOpenGLVersionFunctionsStorage 的 ctor 只有声明，
         // 且被 libclang 报成 implicit，SkipMember 拦不住）；
         // 没有报告构造函数时才是编译器生成的隐式默认构造。模板实例按需实例化，不适用该判据
-        if (type.IsExported is false
-            && type.Declaration.SpecializedCursorTemplate.IsNull
-            && IsNestedInTemplateInstance(type.Declaration) is false
-            && !HasConstructibleCtor(definition, count))
+        if (!type.IsExported && type.Declaration.SpecializedCursorTemplate.IsNull
+            && !IsNestedInTemplateInstance(type.Declaration) && !HasConstructibleCtor(definition, count))
         {
             return;
         }
@@ -633,19 +607,19 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         for (int i = 0; i < count; i++)
         {
             var ctor = definition.GetCtor((uint)i);
-            if (ctor.Definition.IsNull && HasExportMacro(ctor) is false)
+            if (ctor.Definition.IsNull && !HasExportMacro(ctor))
                 blocked = true;
         }
 
         // 有构造函数看不到定义也没有自己的导出宏时，只有「类按成员导出」才能保证链接得到
-        return blocked is false || HasExportedMemberType(definition);
+        return !blocked || HasExportedMemberType(definition);
     }
 
     /// <summary>
     /// 类型定义里是否有直接带导出宏的成员（含构造函数与析构函数）。
     /// </summary>
     private static bool HasExportedMemberType(CXCursor definition)
-        => definition.IsNull is false && HasExportedMember(definition);
+        => !definition.IsNull && HasExportedMember(definition);
 
     /// <summary>
     /// 类型定义里是否有直接带导出宏的成员。
@@ -666,7 +640,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
             handle.Free();
         }
 
-        return collector.Results.Any(member => HasExportMacro(member));
+        return collector.Results.Any(HasExportMacro);
     }
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
@@ -700,8 +674,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         // libclang 对「声明了任何构造函数」的类型不一定给出 NumCtors>0（模板里/被删除的情况尤其如此），
         // 因此统一按「有可调用的无参构造 + 字段可默认构造」判定；
         // 完全没有任何构造的类型由 HasDefaultConstructorOverload 的 count==0 分支放行（隐式默认构造）
-        if (HasDefaultConstructorOverload(definition) is false
-            || HasUsableDefaultConstructor(definition) is false)
+        if (!HasDefaultConstructorOverload(definition) || !HasUsableDefaultConstructor(definition))
         {
             return false;
         }
@@ -719,7 +692,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
             if (baseDefinition.IsNull)
                 return false;
 
-            if (CanConstructDefault(baseDefinition, depth + 1) is false)
+            if (!CanConstructDefault(baseDefinition, depth + 1))
                 return false;
         }
 
@@ -851,7 +824,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
             return;
         }
 
-        if (SkipMember(destructor) is false)
+        if (!SkipMember(destructor))
             AddFunction(type, destructor, ShimRole.Finalize, type.SymbolPrefix + "_finalize");
     }
 
@@ -935,7 +908,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
             if (RequiresDefaultConstructibleElement(type, method))
                 continue;
 
-            if (IsSupportedReturn(method.ResultType) is false)
+            if (!IsSupportedReturn(method.ResultType))
                 continue;
 
             AddFunction(type, method, ShimRole.Method, type.SymbolPrefix + "_" + ToIdentifier(method.Spelling.ToString()));
@@ -996,7 +969,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         {
             var argument = Canonical(instance.GetTemplateArgument((uint)i).AsType);
             if (argument.kind is CXTypeKind.CXType_Record
-                && IsDefaultConstructible(argument) is false)
+                && !IsDefaultConstructible(argument))
             {
                 return true;
             }
@@ -1009,7 +982,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// 跳过无法正确桥接的成员：隐式、已删除、非 public。
     /// </summary>
     protected virtual bool SkipMember(CXCursor member)
-        => member.IsImplicit || member.IsDeleted || IsAccessible(member) is false;
+        => member.IsImplicit || member.IsDeleted || !IsAccessible(member);
 
     private void AppendFreeFunction(CXCursor declaration)
     {
@@ -1029,7 +1002,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         if (name.StartsWith("operator", StringComparison.Ordinal))
             return;
 
-        if (IsSupportedReturn(declaration.ResultType) is false)
+        if (!IsSupportedReturn(declaration.ResultType))
             return;
 
         AddFunction(null, declaration, ShimRole.Free, ToIdentifier(name));
@@ -1163,7 +1136,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         for (int i = 0; i < shortest; i++)
         {
             string current = segments[0][i];
-            if (segments.Any(segment => segment[i].Equals(current, comparison) is false))
+            if (segments.Any(segment => !segment[i].Equals(current, comparison)))
                 break;
 
             common.Add(current);
@@ -1283,7 +1256,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     private static bool IsDefinitionExported(CXCursor declaration)
     {
         var definition = declaration.Definition;
-        return definition.IsNull is false && definition.Equals(declaration) is false && HasExportMacro(definition);
+        return !definition.IsNull && !definition.Equals(declaration) && HasExportMacro(definition);
     }
 
     [GeneratedRegex(@"^[A-Z][A-Z0-9_]*_(EXPORT|IMPORT)$", RegexOptions.CultureInvariant)]
@@ -1337,19 +1310,6 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </summary>
     [GeneratedRegex(@"(?<![A-Za-z0-9_])(inline|__inline|__forceinline|__inline__)(?![A-Za-z0-9_])", RegexOptions.Compiled | RegexOptions.CultureInvariant)]
     private static partial Regex InlineKeywordRegex { get; }
-
-    /// <summary>
-    /// 形如 <c>_*</c> 且带工具集气息的保留名；用于兜住 CRT 未来的同类静态函数。
-    /// </summary>
-    /// <remarks>
-    /// <c>__</c> 前缀已在 <see cref="IsNonBindableFreeFunction"/> 里整族排除，这里只处理单下划线族。
-    /// </remarks>
-    private static bool LooksLikeCrtReservedName(string name)
-        => name.Contains("parameter", StringComparison.OrdinalIgnoreCase)
-            || name.Contains("security", StringComparison.OrdinalIgnoreCase)
-            || name.Contains("initterm", StringComparison.OrdinalIgnoreCase)
-            || name.Contains("exe_entry", StringComparison.OrdinalIgnoreCase)
-            || name.Contains("call_reportfault", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// 自由函数是函数模板的显式特化时，拼出调用处必须写出的模板实参。
@@ -1423,13 +1383,13 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         // Qt 常把成员声明在类里、inline 定义在另一个头文件里（QStringView::compare 在 qstring.h）
         if (owner is { IsExported: false }
             && declaration.Definition.IsNull
-            && HasExportMacro(declaration) is false
+            && !HasExportMacro(declaration)
             // 宏生成的构造/析构（QT_PERMISSION 等）看不到宏体里的导出宏；
             // 同类若有直接带导出宏的成员，说明该类的接口是按成员导出的
             && (role is not (ShimRole.New or ShimRole.Finalize)
-                || HasExportedMemberType(owner.Declaration.Definition) is false)
+                || !HasExportedMemberType(owner.Declaration.Definition))
             && owner.Declaration.SpecializedCursorTemplate.IsNull
-            && IsNestedInTemplateInstance(owner.Declaration) is false)
+            && !IsNestedInTemplateInstance(owner.Declaration))
         {
             return;
         }
@@ -1497,7 +1457,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         // 自由函数若是函数模板的显式特化，调用处必须显式写出模板实参
         string? templateSuffix = null;
         if (role is ShimRole.Free
-            && TryBuildTemplateArgumentSuffix(declaration, out templateSuffix) is false)
+            && !TryBuildTemplateArgumentSuffix(declaration, out templateSuffix))
         {
             return;
         }
@@ -1586,7 +1546,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         for (int i = 0; i < count; i++)
         {
             var ctor = definition.GetCtor((uint)i);
-            if (ctor.CXXConstructor_IsCopyConstructor is false)
+            if (!ctor.CXXConstructor_IsCopyConstructor)
                 continue;
 
             if (ctor.IsDeleted)
@@ -1735,8 +1695,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         if (declarationSpelling.Contains(">::", StringComparison.Ordinal))
             return declarationSpelling;
 
-        if (strippedSpelling.Contains('<', StringComparison.Ordinal) is false
-            && qualifiedName.Contains("::", StringComparison.Ordinal))
+        if (!strippedSpelling.Contains('<', StringComparison.Ordinal) && qualifiedName.Contains("::", StringComparison.Ordinal))
         {
             return qualifiedName;
         }
@@ -1752,7 +1711,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </summary>
     private static string StripQualifiers(string spelling)
     {
-        ReadOnlySpan<char> current = spelling.AsSpan().TrimStart();
+        var current = spelling.AsSpan().TrimStart();
         bool stripped = true;
         while (stripped)
         {
@@ -1801,7 +1760,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
                     if (declaration.IsNull)
                         return true;
 
-                    if (IsTypeVisibleAtCursor(declaration) is false)
+                    if (!IsTypeVisibleAtCursor(declaration))
                         return false;
 
                     // 模板实参同样可能含不可见类型（private enum 等），必须递归检查
@@ -1812,7 +1771,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
                         if (argument.kind is CXTypeKind.CXType_Invalid)
                             continue;
 
-                        if (IsTypeVisible(argument, depth + 1) is false)
+                        if (!IsTypeVisible(argument, depth + 1))
                             return false;
                     }
 
@@ -1972,7 +1931,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         //   指针形参   → void* 合法可用
         //   引用形参   → 返回 null（不生成该导出）：降 void* 会让实参生成仍按引用解引用，产生 `*void`
         //   按值形参   → 返回 null（不生成该导出）：绝不能写 `void`，`void p3` 永远非法（C2860）
-        if (IsTypeVisible(canonical) is false)
+        if (!IsTypeVisible(canonical))
             return canonical.kind is CXTypeKind.CXType_Pointer ? "void*" : null;
 
         switch (canonical.kind)
@@ -2179,10 +2138,10 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
             || name.EndsWith("Refs", StringComparison.Ordinal)
             || name.EndsWith("PointerRef", StringComparison.Ordinal);
 
-        if (nameSuggestsProxy is false)
+        if (!nameSuggestsProxy)
             return false;
 
-        return HasUserDeclaredConstructor(declaration) is false;
+        return !HasUserDeclaredConstructor(declaration);
     }
 
     /// <summary>
@@ -2363,7 +2322,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         List<string> offenders = [];
         foreach (var file in files)
         {
-            if (file.Name.EndsWith(".cpp", StringComparison.Ordinal) is false)
+            if (!file.Name.EndsWith(".cpp", StringComparison.Ordinal))
                 continue;
 
             foreach (Match match in LocalDeclarationRegex.Matches(file.Content))
@@ -2371,7 +2330,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
                 string localName = match.Groups["name"].Value;
                 string parameterList = match.Groups["params"].Value;
                 if (DeclaresParameter(parameterList, localName)
-                    && offenders.Contains(localName, StringComparer.Ordinal) is false)
+                    && !offenders.Contains(localName, StringComparer.Ordinal))
                 {
                     offenders.Add(localName);
                 }
@@ -2391,15 +2350,15 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     /// </summary>
     private static bool DeclaresParameter(string parameterList, string name)
     {
-        ReadOnlySpan<char> span = parameterList.AsSpan();
+        var span = parameterList.AsSpan();
         foreach (var range in span.Split(','))
         {
-            ReadOnlySpan<char> text = span[range].Trim();
+            var text = span[range].Trim();
             if (text.Length is 0 || text is "void")
                 continue;
 
             int lastSpace = text.LastIndexOf(' ');
-            ReadOnlySpan<char> parameterName = lastSpace < 0 ? text : text[(lastSpace + 1)..];
+            var parameterName = lastSpace < 0 ? text : text[(lastSpace + 1)..];
             if (parameterName.SequenceEqual(name.AsSpan()))
                 return true;
         }
@@ -2431,7 +2390,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     {
         foreach (var file in files)
         {
-            if (file.Name.EndsWith(".cpp", StringComparison.Ordinal) is false)
+            if (!file.Name.EndsWith(".cpp", StringComparison.Ordinal))
                 continue;
 
             if (VoidParameterRegex.IsMatch(file.Content))
@@ -2468,7 +2427,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
     {
         foreach (var file in files)
         {
-            if (file.Name.EndsWith(".cpp", StringComparison.Ordinal) is false)
+            if (!file.Name.EndsWith(".cpp", StringComparison.Ordinal))
                 continue;
 
             if (DuplicateConstRegex.IsMatch(file.Content))
@@ -2501,14 +2460,14 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
             foreach (Match match in EmittedSymbolRegex.Matches(file.Content))
             {
                 string symbol = match.Groups["symbol"].Value;
-                if (IsValidIdentifier(symbol) is false && offenders.Contains(symbol, StringComparer.Ordinal) is false)
+                if (!IsValidIdentifier(symbol) && !offenders.Contains(symbol, StringComparer.Ordinal))
                     offenders.Add(symbol);
             }
 
             foreach (Match match in EmittedTypedefRegex.Matches(file.Content))
             {
                 string name = match.Groups["name"].Value;
-                if (IsValidIdentifier(name) is false && offenders.Contains(name, StringComparer.Ordinal) is false)
+                if (!IsValidIdentifier(name) && !offenders.Contains(name, StringComparer.Ordinal))
                     offenders.Add(name);
             }
         }
@@ -2577,14 +2536,14 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
         List<string> offenders = [];
         foreach (var file in files)
         {
-            if (file.Name.EndsWith(".cpp", StringComparison.Ordinal) is false)
+            if (!file.Name.EndsWith(".cpp", StringComparison.Ordinal))
                 continue;
 
             foreach (string templateName in templateNames)
             {
                 // 只关心「裸名」用法：名字后紧跟 ( 、* 或 ::，且不是带参数列表的合法实例化
                 if (ContainsBareNameUsage(file.Content, templateName)
-                    && offenders.Contains(templateName, StringComparer.Ordinal) is false)
+                    && !offenders.Contains(templateName, StringComparer.Ordinal))
                 {
                     offenders.Add(templateName);
                 }
@@ -2616,7 +2575,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
                 && (char.IsLetterOrDigit(content[after]) || content[after] is '_');
             bool hasTemplateArguments = after < content.Length && content[after] is '<';
 
-            if (startsLongerIdentifier is false && hasTemplateArguments is false && after < content.Length)
+            if (!startsLongerIdentifier && !hasTemplateArguments && after < content.Length)
             {
                 char next = content[after];
                 if (next is '(' or '*' or ':')
@@ -3016,7 +2975,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options, IReadOnl
 
                     // const T* 不能喂给 T*：C 层必须保留 const 限定（Qt 的 constData()/const_iterator 大量踩中）
                     // 注意要连同未剥壳的 pointee 一起看：storage_type 这类 typedef 剥壳后可能丢掉 const
-                    if (cppConst && returnCType.StartsWith("const ", StringComparison.Ordinal) is false)
+                    if (cppConst && !returnCType.StartsWith("const ", StringComparison.Ordinal))
                         return true;
 
                     // T* 的 T 必须是能桥接成 C 标量的类型；用户自定义类型（迭代器、嵌套常量等）拼不出合法 C 指针

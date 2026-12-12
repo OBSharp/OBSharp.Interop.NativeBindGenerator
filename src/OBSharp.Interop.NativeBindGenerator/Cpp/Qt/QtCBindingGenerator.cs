@@ -18,7 +18,7 @@ namespace OBSharp.Interop.NativeBindGenerator.Cpp.Qt;
 /// 信号在 MOC 元对象里，shim 把它们导出成
 /// <c>qt_shim_connection* cpp_shim_X_connect_y(cpp_shim_X* self, cpp_shim_X_y_callback callback, void* user)</c>；
 /// 这类导出不能用「裸函数指针 + 用户数据」的通用封装表达，因此由本子类识别，
-/// 并生成为「接收 <see cref="System.Action{T}"/>、返回连接句柄」的成员。
+/// 并生成为「接收 <see cref="Action{T}"/>、返回连接句柄」的成员。
 /// 连接句柄的释放函数是 <see cref="IQtCBindingGeneratorOptions.DisconnectFunctionName"/>，
 /// 它不带类前缀，因而还要额外的导出放行与句柄类内的导入声明。
 /// </remarks>
@@ -86,7 +86,7 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
     {
         if (function.NumArguments is not 3
             || function.Type.IsFunctionTypeVariadic
-            || TryGetSignatureRecord(function.ResultType, out var handleRecord) is false)
+            || !TryGetSignatureRecord(function.ResultType, out var handleRecord))
         {
             return null;
         }
@@ -100,8 +100,7 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
         var selfPointee = ClangCollector.UnwrapType(selfRaw.PointeeType);
         uint handleKey = KeyOf(handleRecord);
         bool selfIsHandle = selfPointee.kind is CXTypeKind.CXType_Record
-            && selfPointee.Declaration.IsNull is false
-            && KeyOf(selfPointee.Declaration) == handleKey;
+            && !selfPointee.Declaration.IsNull && KeyOf(selfPointee.Declaration) == handleKey;
         if (selfIsHandle)
             return null;
 
@@ -139,7 +138,7 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
         // ④ 与普通成员相比，连接导出**多**了两个形参（回调、用户数据），原生符号名因此必带
         //    `_connect_` 段；这是区分「普通工具函数」与「信号连接」的最后一道闸门
         string name = function.Spelling.ToString();
-        if (name.Contains("_connect_", StringComparison.Ordinal) is false)
+        if (!name.Contains("_connect_", StringComparison.Ordinal))
             return null;
 
         string callbackSpelling = callbackType.PointeeType.Spelling.ToString();
@@ -201,7 +200,7 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
         if (options.DisconnectFunctionName is { Length: > 0 } disconnectName)
             _disconnectFunction ??= FunctionNamed(disconnectName);
 
-        if (_connectionExports.TryGetValue(info.NativeName, out var connection) is false)
+        if (!_connectionExports.TryGetValue(info.NativeName, out var connection))
             return null;
 
         // 信号在托管侧是事件：名字去掉导出层的 connect 动词，直接就是信号名（Finished、StateChanged）
@@ -226,7 +225,7 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
     /// <remarks>
     /// 事件参数是命名空间下的公开类型，不同类的同名信号（<c>Clicked</c>、<c>TextChanged</c>…）
     /// 会撞在一起；带上宿主类名后名字各自唯一，也不必再留 <c>_2</c> 这类消歧后缀。
-    /// 无参信号不需要承载数据，直接复用 <see cref="System.EventArgs"/>，不生成类型。
+    /// 无参信号不需要承载数据，直接复用 <see cref="EventArgs"/>，不生成类型。
     /// </remarks>
     private string AllocateEventArgsTypeName(HostInfo host, ConnectionExport connection)
         => connection.Parameters.Count is 0
@@ -276,7 +275,7 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
     /// </remarks>
     private void EmitReleaseImport(string handleName, FunctionInfo info)
     {
-        if (_connectionHandleImports.TryGetValue(handleName, out var imports) is false)
+        if (!_connectionHandleImports.TryGetValue(handleName, out var imports))
         {
             imports = [with(StringComparer.Ordinal)];
             _connectionHandleImports.Add(handleName, imports);
@@ -416,14 +415,11 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
         writer.WriteLine();
         WriteConnectionForwarder(
             writer,
-            connection,
             parameters,
             contextType,
             forwardName,
             eventArgsType,
-            hostInfo.Name,
-            parameterDeclarations,
-            argumentNames);
+            parameterDeclarations);
 
         // 上下文类型与异常上报入口登记到「文件级辅助声明」：由 CSharpWrapGenerator 写到宿主首个文件末尾
         using var appendage = CreateWriter();
@@ -576,14 +572,11 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
     /// </remarks>
     private static void WriteConnectionForwarder(
         TextWriter writer,
-        ConnectionExport connection,
         List<CallbackParameter> parameters,
         string contextType,
         string forwardName,
         string eventArgsType,
-        string senderType,
-        string parameterDeclarations,
-        string argumentNames)
+        string parameterDeclarations)
     {
         writer.WriteLine("[UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]");
         writer.Write("private static void ");
@@ -633,7 +626,7 @@ public sealed class QtCBindingGenerator(IQtCBindingGeneratorOptions options) : C
     private sealed record CallbackParameter(string ManagedType, string NativeSpelling);
 
     /// <summary>
-    /// 一条已识别的信号连接导出：把托管 <see cref="System.Action{T}"/> 转交给原生事件源。
+    /// 一条已识别的信号连接导出：把托管 <see cref="Action{T}"/> 转交给原生事件源。
     /// </summary>
     /// <remarks>
     /// 生成的托管封装由四部分组成：接收回调的公开方法（返回连接句柄）、随连接句柄存活的上下文、

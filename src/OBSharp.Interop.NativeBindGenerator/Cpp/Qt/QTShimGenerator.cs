@@ -15,7 +15,7 @@ namespace OBSharp.Interop.NativeBindGenerator.Cpp.Qt;
 /// 句柄由 <c>qt_shim_disconnect</c> 断开并释放。
 /// 本生成器只产出 C 导出层，C# 绑定仍由 <see cref="C.CBindingGenerator"/> 统一完成。
 /// </remarks>
-public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IReadOnlyList<string> clangArguments) : CppShimGenerator(options, clangArguments)
+public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options) : CppShimGenerator(options)
 {
     /// <summary>
     /// <c>Q_OBJECT</c> 宏注入的元对象成员，不属于用户 API，必须跳过。
@@ -54,8 +54,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
     /// Qt 值类型没有可导出的成员，不作为宿主类型。
     /// </summary>
     protected override bool IsRecordDeclaration(CXCursor cursor)
-        => base.IsRecordDeclaration(cursor) is true
-            && QtValueTypes.Contains(cursor.Spelling.ToString()) is false;
+        => base.IsRecordDeclaration(cursor) && !QtValueTypes.Contains(cursor.Spelling.ToString());
 
     /// <summary>
     /// 元对象成员、信号与运算符都不作为普通成员导出。
@@ -236,7 +235,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
     /// </summary>
     private void AppendSignalConnections(ShimTypeInfo type)
     {
-        if (type.IsFrameworkType is false)
+        if (!type.IsFrameworkType)
             return;
 
         var definition = type.Declaration.Definition;
@@ -247,7 +246,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
         for (int i = 0; i < count; i++)
         {
             var method = definition.GetMethod((uint)i);
-            if (IsSignal(method) is false || method.IsImplicit || method.CXXMethod_IsStatic)
+            if (!IsSignal(method) || method.IsImplicit || method.CXXMethod_IsStatic)
                 continue;
 
             // 信号连接会生成 `&Class::member`：被删除的成员（如 QDateEdit 的拷贝赋值）取地址会引用已删除函数（C2280）
@@ -256,7 +255,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
 
             // 连接导出会生成 `&Class::member` 取成员函数地址：非 public 的成员在此处不可访问
             // （Qt 的 resetInternalData 是 protected slot，取地址会报 C2248）
-            if (IsMemberAddressable(method) is false)
+            if (!IsMemberAddressable(method))
                 continue;
 
             AppendSignalConnect(type, method);
@@ -330,7 +329,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
     /// </remarks>
     private static string SignalLambdaParameter(CXCursor argument, string cppType)
     {
-        if (HasConstPointee(argument.Type) is false)
+        if (!HasConstPointee(argument.Type))
             return cppType;
 
         return EnsureConstPrefix(cppType);
@@ -380,10 +379,10 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
     /// </remarks>
     private static string SignalIdentifier(string name)
     {
-        if (name.StartsWith("operator", StringComparison.Ordinal) is false)
+        if (!name.StartsWith("operator", StringComparison.Ordinal))
             return name;
 
-        ReadOnlySpan<char> operation = name.AsSpan("operator".Length).Trim();
+        var operation = name.AsSpan("operator".Length).Trim();
         string suffix = operation switch
         {
             "=" => "assign",
@@ -432,7 +431,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
     {
         string name = "p" + index.ToString(CultureInfo.InvariantCulture);
         string cType = parameter.CType ?? "";
-        if (cType.EndsWith('*') is false)
+        if (!cType.EndsWith('*'))
         {
             // 形参是标量：枚举必须显式转换，C++ 不会把 enum class 隐式转成 int32_t
             // （QRangeModel::AutoConnectPolicy 作为信号实参时就漏了这一步，C2664）
@@ -746,7 +745,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
     /// </summary>
     private static bool IsQString(CXType canonical)
     {
-        ReadOnlySpan<char> spelling = canonical.Spelling.ToString().AsSpan().Trim();
+        var spelling = canonical.Spelling.ToString().AsSpan().Trim();
         while (spelling.StartsWith("const ", StringComparison.Ordinal))
             spelling = spelling["const ".Length..].TrimStart();
 
@@ -911,7 +910,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options, IRe
             return false;
 
         var definition = scope.Definition;
-        if (definition.IsNull is false)
+        if (!definition.IsNull)
             scope = definition;
 
         int count = scope.NumMethods;

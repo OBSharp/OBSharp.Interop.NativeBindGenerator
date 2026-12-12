@@ -102,13 +102,6 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     private readonly List<ConstantInfo> _constants = [];
     private readonly HashSet<string> _constantNames = [with(StringComparer.Ordinal)];
 
-    /// <summary>
-    /// 与宿主成员一同生成的「文件级」辅助定义（例如信号连接的回调上下文类型），键为「宿主名 + 类型名」。
-    /// </summary>
-    /// <remarks>
-    /// 只写进宿主的首个文件：一个文件里可见就够用，多分片写会重复定义。
-    /// </remarks>
-    private readonly Dictionary<(string Host, string TypeName), string> _fileScopedDeclarations = [];
     private HostInfo? _nativeMethodsHost;
     private CSharpWrapGenerator? _wrap;
     private string? _currentFunction;
@@ -178,7 +171,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// </remarks>
     private protected virtual MappedType? TryMapWrapper(CXCursor declaration, TypeUsage usage, string spelling)
     {
-        if (IsWrapperType(declaration) is false)
+        if (!IsWrapperType(declaration))
             return null;
 
         return MapWrapperType(EnsureRecordName(declaration), usage, spelling);
@@ -319,12 +312,12 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// </summary>
     private void LoadLibraryManifest()
     {
-        if (options.LibraryManifest is null || options.LibraryManifest.Exists is false)
+        if (options.LibraryManifest is null || !options.LibraryManifest.Exists)
             return;
 
         foreach (string raw in File.ReadLines(options.LibraryManifest.FullName))
         {
-            ReadOnlySpan<char> trimmed = raw.AsSpan().Trim();
+            var trimmed = raw.AsSpan().Trim();
             if (trimmed.Length is 0
                 || trimmed.StartsWith('#')
                 || trimmed.StartsWith("//", StringComparison.Ordinal))
@@ -339,8 +332,8 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             if (separator <= 0 || separator >= trimmed.Length - 1)
                 continue;
 
-            ReadOnlySpan<char> library = trimmed[..separator].Trim();
-            ReadOnlySpan<char> symbol = trimmed[(separator + 1)..].Trim();
+            var library = trimmed[..separator].Trim();
+            var symbol = trimmed[(separator + 1)..].Trim();
             if (library.Length is 0 || symbol.Length is 0)
                 continue;
 
@@ -476,13 +469,11 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
                 return wrapperMapped;
 
             // 句柄的创建/释放函数需要原始指针，不能被包装成 SafeHandle
-            if (declaration.Definition.IsNull is false
-                || usage is TypeUsage.Nested
+            if (!declaration.Definition.IsNull || usage is TypeUsage.Nested
                 || IsHandleFunction(declaration))
             {
                 // 有完整定义的记录按裸指针
-                return declaration.Definition.IsNull is false
-                    ? new(EnsureRecordName(declaration) + "*", [], spelling)
+                return !declaration.Definition.IsNull ? new(EnsureRecordName(declaration) + "*", [], spelling)
                     : new("nint", [], spelling);
             }
 
@@ -1478,17 +1469,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         declaration = candidate;
         return true;
     }
-    /// <summary>
-    /// 取「指针（或其 typedef）指向的记录声明」，并判断该记录是否**还没有定义**。
-    /// </summary>
-    /// <remarks>
-    /// 「是否有定义」取自 <c>Definition.IsNull</c>：未定义记录返回的是 <c>CXCursor_FirstInvalid</c> 的
-    /// 「形似游标」，其 <c>IsNull</c> 为 true。
-    /// 另外不能直接对指针取 <c>CanonicalType</c> 再去 pointee：那会把 <c>Xxx*</c> 收紧成记录本身，
-    /// 之后就取不到 pointee；因此先沿指针剥掉 typedef，再剥掉记录上的 elaborated/typedef 语法糖。
-    /// </remarks>
-    private static bool IsDefinitionOf(CXCursor declaration)
-        => declaration.Definition.CanonicalCursor.Hash != declaration.CanonicalCursor.Hash;
+
     private static bool TryGetIndirectRecord(CXType type, out CXCursor declaration, out bool undefined)
     {
         declaration = default;
@@ -1719,8 +1700,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// 子类扩展点：句柄宿主的原生记录能否在回调签名等「只接受 blittable」的位置直接使用。
     /// </summary>
     private protected static bool IsOpaqueRecordSpelling(string spelling)
-        => spelling.StartsWith("struct ", StringComparison.Ordinal) is false
-            && spelling.Length is not 0;
+        => !spelling.StartsWith("struct ", StringComparison.Ordinal) && spelling.Length is not 0;
 
     /// <summary>
     /// 子类扩展点：文件级辅助声明（例如连接上下文类型）挂到宿主，随宿主的首个文件写出。
@@ -1800,7 +1780,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// </summary>
     private static string StripDeclarationAttributes(string spelling)
     {
-        ReadOnlySpan<char> value = spelling.AsSpan().Trim();
+        var value = spelling.AsSpan().Trim();
         bool modified = false;
 
         foreach (string attribute in (string[])["__declspec(", "__attribute__(", "__attribute ("])
@@ -1870,7 +1850,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
                     // 构造函数不能像方法那样靠逻辑名区分重载：同一签名只能有一个。
                     // 撞上基类的 (nint, bool)/( ) 或更早的同签名 create 时，退回静态工厂式方法
-                    if (AddConstructorSignature(info.Host, ConstructorSignature(info)) is false)
+                    if (!AddConstructorSignature(info.Host, ConstructorSignature(info)))
                     {
                         info.MemberName = AllocateMethodName(info.Host, info.ManagedName, info);
                         info.Host.Members.Add(CSharpWrapGenerator.EmitMethod(BuildWrapFunction(info)));
@@ -1938,7 +1918,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// </remarks>
     private static WrapSpanReturn? TryBuildSpanReturn(FunctionInfo info)
     {
-        if (info.Parameters.Count is not 1 || info.Return.Type.EndsWith('*') is false)
+        if (info.Parameters.Count is not 1 || !info.Return.Type.EndsWith('*'))
             return null;
 
         var lengthParameter = info.Parameters[0];
@@ -2023,7 +2003,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         if (canonical.kind is not CXTypeKind.CXType_Pointer)
             return false;
 
-        if (parameter.Mapped.Type.EndsWith('*') is false)
+        if (!parameter.Mapped.Type.EndsWith('*'))
             return false;
 
         // 泛型类型实参只能是值类型：指针、函数原型、数组等元素类型不能折叠成 Span，
@@ -2646,7 +2626,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         }
 
         // 名字已被占用：只有「同样是方法且签名不同」才能当重载
-        if (_methodSignatures.TryGetValue(key, out var signatures) && signatures.Contains(signature) is false)
+        if (_methodSignatures.TryGetValue(key, out var signatures) && !signatures.Contains(signature))
         {
             signatures.Add(signature);
             return name;
@@ -2877,7 +2857,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
 
             // 方法已经占用了这个名字（方法可以重载、属性不行）：属性退化成方法，
             // 这样 count() 与 count(QChar, int) 之类才能并进同一个重载集合
-            if (_usedMemberNames.Add((draft.Host.Name, draft.Name)) is false)
+            if (!_usedMemberNames.Add((draft.Host.Name, draft.Name)))
             {
                 EmitAccessorAsMethod(draft.Getter);
                 if (draft.Setter is { } setter)
@@ -2920,7 +2900,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             Name = draft.Name,
             CommentLines = MemberComment(draft.Host, draft.Name),
             Type = draft.Type,
-            IsStatic = draft.IsInstance is false,
+            IsStatic = !draft.IsInstance,
             Getter = getter,
             Setter = setter,
         };
@@ -3094,17 +3074,21 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         List<string> parts = [];
         // 句柄的释放函数只由 ReleaseHandle 调用，那里手里只有 handle 值：
         // 形参因此按原生指针（nint）声明，避免为已置无效的句柄再做一次 SafeHandle 封送
-        bool rawPointerParameters = info.IsHandleAssociate && info.IsCreateAssociate is false;
+        bool rawPointerParameters = info.IsHandleAssociate && !info.IsCreateAssociate;
 
         if (info.Self is { } self)
+        {
             parts.Add(rawPointerParameters
                 ? self.Comment + "nint " + self.Name
                 : FormatParameter(self));
+        }
 
         foreach (var parameter in info.Parameters)
+        {
             parts.Add(rawPointerParameters && parameter.NativeType.CanonicalType.kind is CXTypeKind.CXType_Pointer
                 ? parameter.Comment + "nint " + parameter.Name
                 : FormatParameter(parameter));
+        }
 
         return [.. parts];
     }
