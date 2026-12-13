@@ -10,6 +10,31 @@ namespace OBSharp.Interop.NativeBindGenerator;
 public closed class ClangCollector
 {
     /// <summary>
+    /// 遍历指定游标的直接子节点。
+    /// </summary>
+    protected static unsafe void VisitChildren(CXCursor cursor, Func<CXCursor, CXChildVisitResult> visitor)
+    {
+        var handle = GCHandle.Alloc(visitor);
+        try
+        {
+            cursor.VisitChildren(&ChildVisitor, new CXClientData((nint)handle));
+        }
+        finally
+        {
+            handle.Free();
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe CXChildVisitResult ChildVisitor(CXCursor cursor, CXCursor parent, void* clientData)
+    {
+        var handle = GCHandle.FromIntPtr((nint)clientData);
+        return handle.Target is Func<CXCursor, CXChildVisitResult> visitor
+            ? visitor(cursor)
+            : CXChildVisitResult.CXChildVisit_Break;
+    }
+
+    /// <summary>
     /// 收集函数声明。
     /// </summary>
     protected unsafe IReadOnlyList<CXCursor> CollectFunctions(CXTranslationUnit translationUnit, bool cMode)
