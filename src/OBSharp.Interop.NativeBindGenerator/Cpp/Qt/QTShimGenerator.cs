@@ -280,10 +280,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options) : C
         {
             var argument = signal.GetArgument((uint)i);
             if (IsPrivateSignalParameter(argument))
-            {
-                lambdaParameters.Add(CppTypeOf(Canonical(argument.Type)));
                 continue;
-            }
 
             var parameter = BuildParameter(argument, i);
             if (parameter.CType is null)
