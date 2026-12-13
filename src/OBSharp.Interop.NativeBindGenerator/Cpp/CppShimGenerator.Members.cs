@@ -991,6 +991,7 @@ public partial class CppShimGenerator
             {
                 ReturnsEnum = returnsEnum,
                 ReturnsWideCharPointer = returnsWideCharPointer,
+                ValueReturnCppType = TryGetValueReturnCppType(declaration.ResultType),
             },
             ShimRole.Free => new(
                 owner,
@@ -1596,7 +1597,17 @@ public partial class CppShimGenerator
     private static bool IsUnbindableValueReturn(CXType resultType)
     {
         var shape = PeelReference(Canonical(resultType));
-        return shape.kind is CXTypeKind.CXType_Record;
+        if (shape.kind is not CXTypeKind.CXType_Record)
+            return false;
+
+        var decl = shape.Declaration;
+        return decl.IsNull || decl.Definition.IsNull || decl.CXXRecord_IsAbstract || IsIteratorLikeType(decl);
+    }
+
+    private static string? TryGetValueReturnCppType(CXType resultType)
+    {
+        var shape = PeelReference(Canonical(resultType));
+        return shape.kind is CXTypeKind.CXType_Record ? RecordCppName(shape) : null;
     }
 
     /// <summary>

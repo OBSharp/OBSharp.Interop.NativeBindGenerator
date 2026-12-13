@@ -422,6 +422,9 @@ public partial class CppShimGenerator
     /// </remarks>
     private static string ReturnExpression(ShimFunctionInfo function, string call)
     {
+        if (function.ValueReturnCppType is { } valueCppType)
+            return "reinterpret_cast<" + function.ReturnCType + ">(new " + valueCppType + "(" + call + "))";
+
         if (function.ReturnsEnum && function.ReturnCType is "int32_t")
             return "static_cast<int32_t>(" + call + ")";
 
@@ -636,6 +639,7 @@ public partial class CppShimGenerator
         public List<ShimParameterInfo> Parameters { get; } = parameters;
         public string Symbol { get; } = symbol;
         public string ReturnCType { get; } = returnCType;
+        public string? ValueReturnCppType { get; init; }
 
         /// <summary>
         /// 该导出所属的共享库名；由 <see cref="PlanLibraries"/> 在输出阶段指派。
