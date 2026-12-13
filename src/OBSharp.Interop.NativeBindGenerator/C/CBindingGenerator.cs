@@ -120,9 +120,9 @@ public partial class CBindingGenerator(ICBindingGeneratorOptions options) : Clan
             if (name.Length is 0)
                 return;
 
-            var underlying = Unwrap(cursor.TypedefDeclUnderlyingType);
-            if (underlying.kind is CXTypeKind.CXType_Record && !underlying.Declaration.IsNull)
-                _handleCursorByNativeName.TryAdd(name, underlying.Declaration);
+            var underlyingDecl = clang.getTypeDeclaration(cursor.TypedefDeclUnderlyingType);
+            if (!underlyingDecl.IsNull)
+                _handleCursorByNativeName.TryAdd(name, underlyingDecl);
 
             var attrHandle = GCHandle.Alloc((Action<CXCursor>)(child =>
             {
