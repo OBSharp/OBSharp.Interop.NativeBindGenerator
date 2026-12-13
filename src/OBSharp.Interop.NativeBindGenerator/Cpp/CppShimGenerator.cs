@@ -145,8 +145,13 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options) : ClangC
             return;
 
         uint key = KeyOf(declaration);
-        if (TypeByKey.ContainsKey(key))
+        if (TypeByKey.TryGetValue(key, out var existing))
+        {
+            if (existing.BaseHandleName is null && declaration.IsDefinition)
+                existing.BaseHandleName = TryResolveBaseHandleName(declaration);
+
             return;
+        }
 
         ShimTypeInfo type = new(
             key,
@@ -161,11 +166,68 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options) : ClangC
             // 类声明链上没有 Qt 导出宏的类型，成员只有声明没有定义时不能导出（链接必然失败）。
             // 先看到前置声明、后看到定义的顺序很常见，两处都要看
             IsExported = HasExportMacro(declaration) || IsDefinitionExported(declaration),
+            BaseHandleName = TryResolveBaseHandleName(declaration),
         };
 
         TypeByKey.Add(key, type);
         Types.Add(type);
         HandleDeclarations.Add(type.HandleName);
+    }
+
+    private unsafe string? TryResolveBaseHandleName(CXCursor declaration)
+    {
+        var definition = declaration.Definition;
+        if (definition.IsNull)
+            definition = declaration;
+
+        CXCursor baseDecl = default;
+        var handle = GCHandle.Alloc((Action<CXCursor>)(cursor =>
+        {
+            if (cursor.kind is not CXCursorKind.CXCursor_CXXBaseSpecifier)
+                return;
+
+            if (cursor.CXXAccessSpecifier is not (CX_CXXAccessSpecifier.CX_CXXPublic
+                or CX_CXXAccessSpecifier.CX_CXXInvalidAccessSpecifier))
+            {
+                return;
+            }
+
+            var baseType = Canonical(cursor.Type);
+            if (baseType.kind is CXTypeKind.CXType_Record)
+                baseDecl = baseType.Declaration;
+        }));
+        try
+        {
+            definition.VisitChildren(&BaseSpecifierVisitor, new CXClientData((nint)handle));
+        }
+        finally
+        {
+            handle.Free();
+        }
+
+        if (baseDecl.IsNull || KeyOf(baseDecl) == KeyOf(declaration))
+            return null;
+
+        string? baseHandle = ResolveHandleName(baseDecl);
+        if (baseHandle is not null)
+            HandleDeclarations.Add(baseHandle);
+
+        return baseHandle;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe CXChildVisitResult BaseSpecifierVisitor(CXCursor cursor, CXCursor parent, void* clientData)
+    {
+        if (cursor.kind is CXCursorKind.CXCursor_CXXBaseSpecifier)
+        {
+            var handle = GCHandle.FromIntPtr((nint)clientData);
+            if (handle.Target is Action<CXCursor> callback)
+                callback(cursor);
+
+            return CXChildVisitResult.CXChildVisit_Break;
+        }
+
+        return CXChildVisitResult.CXChildVisit_Continue;
     }
 
     /// <summary>
@@ -2747,6 +2809,11 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options) : ClangC
             return;
 
         writer.WriteLine("// 句柄前置声明：所有被引用的不透明类型，避免在 extern \"C\" 下出现未知类型。");
+        writer.WriteLine("#if defined(__clang__)");
+        writer.WriteLine("#define CPP_SHIM_BASE(name) __attribute__((annotate(\"cpp_shim_base:\" #name)))");
+        writer.WriteLine("#else");
+        writer.WriteLine("#define CPP_SHIM_BASE(name)");
+        writer.WriteLine("#endif");
 
         // 已登记类型先按注释分组输出，保证「原生类型 → 句柄名」的对照信息仍在，且每个名字只声明一次
         HashSet<string> written = [with(StringComparer.Ordinal)];
@@ -2756,7 +2823,10 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options) : ClangC
                 continue;
 
             writer.WriteLine("// " + type.Keyword + " " + type.CppName);
-            writer.WriteLine("typedef struct " + type.HandleName + " " + type.HandleName + ";");
+            if (type.BaseHandleName is { Length: > 0 } baseHandle)
+                writer.WriteLine("typedef struct " + type.HandleName + " " + type.HandleName + " CPP_SHIM_BASE(" + baseHandle + ");");
+            else
+                writer.WriteLine("typedef struct " + type.HandleName + " " + type.HandleName + ";");
         }
 
         // 其余只在参数/返回值里出现过的临时类型（嵌套类、模板实例等）没有成员导出，只补声明
@@ -3149,6 +3219,7 @@ public partial class CppShimGenerator(ICppShimGeneratorOptions options) : ClangC
 
         public string HandleName { get; } = handleName;
         public string Keyword { get; } = keyword;
+        public string? BaseHandleName { get; set; }
         public List<ShimFunctionInfo> Functions { get; } = [];
 
         /// <summary>

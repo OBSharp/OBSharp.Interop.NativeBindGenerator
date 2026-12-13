@@ -279,6 +279,12 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options) : C
         for (int i = 0; i < count; i++)
         {
             var argument = signal.GetArgument((uint)i);
+            if (IsPrivateSignalParameter(argument))
+            {
+                lambdaParameters.Add(CppTypeOf(Canonical(argument.Type)));
+                continue;
+            }
+
             var parameter = BuildParameter(argument, i);
             if (parameter.CType is null)
                 return;
@@ -313,6 +319,13 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options) : C
             connectionType + "*",
             parametersDeclaration,
             body);
+    }
+
+    private static bool IsPrivateSignalParameter(CXCursor argument)
+    {
+        var canonical = Canonical(argument.Type);
+        return canonical.kind is CXTypeKind.CXType_Record
+            && canonical.Declaration.Spelling.ToString() is "QPrivateSignal";
     }
 
     /// <summary>

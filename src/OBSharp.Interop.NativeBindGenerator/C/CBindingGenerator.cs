@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 
 using ClangSharp.Interop;
@@ -107,6 +108,105 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     private string? _currentFunction;
     private int _anonymousCounter;
 
+    private readonly Dictionary<string, string> _handleBaseByNativeName = [with(StringComparer.Ordinal)];
+    private readonly Dictionary<string, CXCursor> _handleCursorByNativeName = [with(StringComparer.Ordinal)];
+    private readonly HashSet<uint> _resolvingHandleBases = [];
+
+    private unsafe void CollectHandleBases(CXTranslationUnit translationUnit)
+    {
+        var handle = GCHandle.Alloc((Action<CXCursor>)(cursor =>
+        {
+            if (cursor.kind is not CXCursorKind.CXCursor_TypedefDecl)
+                return;
+
+            string name = cursor.Spelling.ToString();
+            if (name.Length is 0)
+                return;
+
+            var underlying = Unwrap(cursor.TypedefDeclUnderlyingType);
+            if (underlying.kind is CXTypeKind.CXType_Record && !underlying.Declaration.IsNull)
+                _handleCursorByNativeName.TryAdd(name, underlying.Declaration);
+
+            var attrHandle = GCHandle.Alloc((Action<CXCursor>)(child =>
+            {
+                if (child.kind is not CXCursorKind.CXCursor_AnnotateAttr)
+                    return;
+
+                string text = child.Spelling.ToString();
+                const string prefix = "cpp_shim_base:";
+                if (text.StartsWith(prefix, StringComparison.Ordinal))
+                    _handleBaseByNativeName[name] = text[prefix.Length..];
+            }));
+            try
+            {
+                cursor.VisitChildren(&TypedefAttrVisitor, new CXClientData((nint)attrHandle));
+            }
+            finally
+            {
+                attrHandle.Free();
+            }
+        }));
+        try
+        {
+            translationUnit.Cursor.VisitChildren(&TypedefVisitor, new CXClientData((nint)handle));
+        }
+        finally
+        {
+            handle.Free();
+        }
+    }
+
+    private string? ResolveHandleBaseType(CXCursor declaration, uint key)
+    {
+        string nativeName = NativeTypeName(declaration);
+        if (!_handleBaseByNativeName.TryGetValue(nativeName, out string? baseNativeName))
+            return null;
+
+        if (!_handleCursorByNativeName.TryGetValue(baseNativeName, out var baseDecl))
+            return null;
+
+        if (!baseDecl.Definition.IsNull)
+            return null;
+
+        if (!_resolvingHandleBases.Add(key))
+            return null;
+
+        try
+        {
+            return EnsureRecordName(baseDecl);
+        }
+        finally
+        {
+            _resolvingHandleBases.Remove(key);
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(global::System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static unsafe CXChildVisitResult TypedefVisitor(CXCursor cursor, CXCursor parent, void* clientData)
+    {
+        if (cursor.kind is CXCursorKind.CXCursor_TypedefDecl)
+        {
+            var handle = GCHandle.FromIntPtr((nint)clientData);
+            if (handle.Target is Action<CXCursor> callback)
+                callback(cursor);
+        }
+
+        return CXChildVisitResult.CXChildVisit_Continue;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(global::System.Runtime.CompilerServices.CallConvCdecl)])]
+    private static unsafe CXChildVisitResult TypedefAttrVisitor(CXCursor cursor, CXCursor parent, void* clientData)
+    {
+        if (cursor.kind is CXCursorKind.CXCursor_AnnotateAttr)
+        {
+            var handle = GCHandle.FromIntPtr((nint)clientData);
+            if (handle.Target is Action<CXCursor> callback)
+                callback(cursor);
+        }
+
+        return CXChildVisitResult.CXChildVisit_Continue;
+    }
+
     /// <summary>
     /// 解析已构建的翻译单元并输出绑定。
     /// </summary>
@@ -120,6 +220,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         });
 
         LoadLibraryManifest();
+        CollectHandleBases(translationUnit);
 
         List<CXCursor> functions = [.. CollectFunctions(translationUnit, true)
             .Where(function => _functionNames.Add(function.Spelling.ToString()))];
@@ -727,6 +828,7 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
             // 由子类登记的包装类型（例如 Qt 的信号连接句柄）已在识别阶段写好了骨架。
             // 头里登记过释放函数（void f(T*)）时，ReleaseHandle 必须真的调用它，否则句柄永远不会释放原生对象
             string? release = ReleaseFunctionOf(key);
+            string? baseTypeName = ResolveHandleBaseType(declaration, key);
             string handleName = RegisterWrapperType(
                 declaration,
                 "_handle",
@@ -735,7 +837,8 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
                     nativeName,
                     EscapeIdentifierOrNull(release),
                     disconnectFunctionName: null,
-                    keepsCallbackContext: false),
+                    keepsCallbackContext: false,
+                    baseTypeName: baseTypeName),
                 out _);
             return handleName;
         }
@@ -1153,12 +1256,14 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
     /// <param name="releaseFunc">普通句柄的释放函数；为 null 时 <c>ReleaseHandle</c> 只返回 <c>true</c>。</param>
     /// <param name="disconnectFunctionName">连接句柄的断开函数（与释放函数相同时可只给后者）。</param>
     /// <param name="keepsCallbackContext">是否保管回调上下文（信号连接句柄）。</param>
+    /// <param name="baseTypeName"></param>
     private protected string EmitHandleType(
         string name,
         string nativeName,
         string? releaseFunc,
         string? disconnectFunctionName,
-        bool keepsCallbackContext = false)
+        bool keepsCallbackContext = false,
+        string? baseTypeName = null)
     {
         using var writer = CreateWriter();
         writer.WriteLine("/// <summary>");
@@ -1170,8 +1275,8 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         writer.WriteLine("/// </summary>");
         writer.Write("public unsafe partial class ");
         writer.Write(name);
-        // 基类型可由 --safe-handle-base-type 指定（例如套一层自有基类）；默认就是 .NET 的内置 SafeHandle
-        writer.Write(" : " + options.SafeHandleBaseType);
+        // 基类型优先使用 C++ 父类；否则回退到 --safe-handle-base-type 指定的基类
+        writer.Write(" : " + (baseTypeName ?? options.SafeHandleBaseType));
         writer.WriteLine();
         writer.WriteLine("{");
         writer.WriteLine("    public override bool IsInvalid => handle is 0;");
@@ -1181,12 +1286,13 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         writer.WriteLine("    /// 表示「空句柄」的共享实例；句柄类型不可为 null，需要表达缺省值时用它。");
         writer.WriteLine("    /// </summary>");
         // 显式转成 nint：句柄还可能有一个吃枚举的 create 构造函数，字面量 0 在两个重载之间会有二义性（CS0121）
-        writer.WriteLine("    public static " + name + " Null => field ??= new((nint)0, false);");
+        string newModifier = baseTypeName is not null ? "new " : string.Empty;
+        writer.WriteLine("    public static " + newModifier + name + " Null => field ??= new((nint)0, false);");
         writer.WriteLine();
 
         if (keepsCallbackContext)
         {
-            writer.WriteLine("    internal global::System.Runtime.InteropServices.GCHandle? Context { get; set; }");
+            writer.WriteLine("    internal GCHandle? Context { get; set; }");
             writer.WriteLine();
         }
 
@@ -2554,6 +2660,10 @@ public class CBindingGenerator(ICBindingGeneratorOptions options) : ClangCollect
         // 宿主匹配用的是原生拼写（前缀此时还在），这里改用剥过前缀的名字：
         // 没有宿主时整名就是成员名，有宿主时余下部分才是
         string name = host.Kind is HostKind.NativeMethods ? trimmedName : remainder;
+        int overloadIndex = name.IndexOf("__overload__", StringComparison.Ordinal);
+        if (overloadIndex >= 0)
+            name = name[..overloadIndex];
+
         if (name.Length is 0)
             return null;
 
