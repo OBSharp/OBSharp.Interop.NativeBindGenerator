@@ -125,7 +125,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options) : C
     protected override string? ReturnCType(CXType resultType, string? handleFallback)
     {
         if (IsQStringValueReturn(resultType))
-            return "const char*";
+            return "const char16_t*";
 
         // QString* 返回位：指针不是字符串内容，不能映射成 char*（QString::data() 会报 C2440）
         // 基类会按记录指针给出句柄或降级指针，这里显式确保不走 const char*

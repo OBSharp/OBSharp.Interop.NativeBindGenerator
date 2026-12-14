@@ -425,6 +425,9 @@ public partial class CppShimGenerator
     /// </remarks>
     private static string ReturnExpression(ShimFunctionInfo function, string call)
     {
+        if (function.ReturnCType is "const char16_t*" && function.ValueReturnCppType is "QString")
+            return "([](const QString& s) { thread_local std::u16string buf; buf.assign(reinterpret_cast<const char16_t*>(s.utf16()), static_cast<size_t>(s.size())); return buf.c_str(); })(" + call + ")";
+
         if (function.ValueReturnCppType is { } valueCppType)
             return "reinterpret_cast<" + function.ReturnCType + ">(new " + valueCppType + "(" + call + "))";
 
