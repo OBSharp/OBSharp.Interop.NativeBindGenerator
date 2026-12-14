@@ -341,9 +341,9 @@ public partial class CppShimGenerator
 
         switch (result.kind)
         {
-            // 记录/类类型按值返回：C 侧任何指针都无法承载（值不是指针）
+            // 记录/类类型按值返回：C 侧指针可通过堆分配（new CppType(call)）承载
             case CXTypeKind.CXType_Record:
-                return true;
+                return !cIsPointer;
 
             // 标量不可能"是指针"；映射出指针说明类型映射本身错了。
             // 这里按「能否映射出标量 C 类型」判断，而不是逐个枚举 kind，

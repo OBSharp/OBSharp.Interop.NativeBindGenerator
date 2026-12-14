@@ -722,16 +722,19 @@ public partial class CBindingGenerator
     {
         if (info.Return.Type is "void")
         {
-            if (info.Parameters is [{ Mapped.Type: var valueType }] && IsValueType(valueType))
+            if (info.Parameters is [{ Mapped.Type: var valueType }] && IsPropertyType(valueType))
                 return FunctionRole.Setter;
 
             return FunctionRole.Method;
         }
 
-        return info.Parameters.Count is 0 && IsValueType(info.Return.Type)
+        return info.Parameters.Count is 0 && IsPropertyType(info.Return.Type)
             ? FunctionRole.Getter
             : FunctionRole.Method;
     }
+
+    private static bool IsPropertyType(string type)
+        => type is "string?" || IsValueType(type);
 
     /// <summary>
     /// 值类型：<c>void</c>、指针、引用、数组、函数指针以外的具名类型；

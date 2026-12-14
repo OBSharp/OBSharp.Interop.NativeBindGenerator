@@ -465,9 +465,12 @@ public partial class CppShimGenerator
                 return false;
         }
 
-        // 必须返回 void：带返回值的数量型查询（at/indexOf 等）不构造元素
-        if (Canonical(member.ResultType).kind is not CXTypeKind.CXType_Void)
+        // 必须返回 void（或 QList::value）：带返回值的数量型查询（at/indexOf 等）不构造元素
+        if (Canonical(member.ResultType).kind is not CXTypeKind.CXType_Void
+            && member.Spelling.ToString() is not "value")
+        {
             return false;
+        }
 
         var instance = type.Declaration.Type;
         int count = instance.NumTemplateArguments;
@@ -1006,6 +1009,7 @@ public partial class CppShimGenerator
                 ReturnsEnum = returnsEnum,
                 ReturnsWideCharPointer = returnsWideCharPointer,
                 TemplateArgumentSuffix = templateSuffix,
+                ValueReturnCppType = TryGetValueReturnCppType(declaration.ResultType),
             },
             _ => new(owner, role, parameters, symbol, returnCType, null, returnsVoid, null),
         };
@@ -1601,7 +1605,47 @@ public partial class CppShimGenerator
             return false;
 
         var decl = shape.Declaration;
-        return decl.IsNull || decl.Definition.IsNull || decl.CXXRecord_IsAbstract || IsIteratorLikeType(decl);
+        if (decl.IsNull || decl.Definition.IsNull || decl.CXXRecord_IsAbstract || IsIteratorLikeType(decl))
+            return true;
+
+        string declName = decl.Spelling.ToString();
+        if (declName is "QMutex" or "QBasicMutex" or "QRecursiveMutex" or "QBrushDataPtr"
+            || RecordCppName(shape) is "QInputMethodEvent::Attribute"
+            || RecordCppName(shape).Contains("unique_ptr", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (HasIncompleteTemplateArgument(shape))
+            return true;
+
+        bool blocked = false;
+        VisitChildren(decl.Definition, cursor =>
+        {
+            if (cursor.kind is CXCursorKind.CXCursor_Constructor && cursor.CXXConstructor_IsCopyConstructor)
+            {
+                if (cursor.IsDeleted || cursor.CXXAccessSpecifier is not (CX_CXXAccessSpecifier.CX_CXXPublic or CX_CXXAccessSpecifier.CX_CXXInvalidAccessSpecifier))
+                    blocked = true;
+
+                return CXChildVisitResult.CXChildVisit_Break;
+            }
+
+            if (cursor.kind is CXCursorKind.CXCursor_FieldDecl)
+            {
+                var fieldType = Canonical(cursor.Type);
+                if (fieldType.kind is CXTypeKind.CXType_Record
+                    && fieldType.Declaration is { IsNull: false } fieldDecl
+                    && fieldDecl.Spelling.ToString().Contains("unique_ptr", StringComparison.Ordinal))
+                {
+                    blocked = true;
+                    return CXChildVisitResult.CXChildVisit_Break;
+                }
+            }
+
+            return CXChildVisitResult.CXChildVisit_Continue;
+        });
+
+        return blocked;
     }
 
     private static string? TryGetValueReturnCppType(CXType resultType)
