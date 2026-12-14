@@ -13,6 +13,8 @@ public sealed partial record class CCommandOptions(
     IReadOnlyList<FileInfo> Headers,
     string StringMarshallerName,
     string ReturnStringMarshallerName,
+    string Utf16StringMarshallerName,
+    string ReturnUtf16StringMarshallerName,
     bool FourByteBoolean,
     string SafeHandleBaseType,
 
@@ -42,6 +44,8 @@ public sealed partial record class CCommandOptions(
             parseResult.GetRequiredValue(HeaderOption),
             parseResult.GetRequiredValue(StringMarshallerNameOption),
             parseResult.GetRequiredValue(ReturnStringMarshallerNameOption),
+            parseResult.GetRequiredValue(Utf16StringMarshallerNameOption),
+            parseResult.GetRequiredValue(ReturnUtf16StringMarshallerNameOption),
             parseResult.GetValue(FourByteBooleanOption),
             parseResult.GetRequiredValue(SafeHandleBaseTypeOption),
 

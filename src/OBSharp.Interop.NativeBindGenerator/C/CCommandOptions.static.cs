@@ -32,6 +32,18 @@ public sealed partial record class CCommandOptions
         DefaultValueFactory = _ => "global::System.Runtime.InteropServices.Marshalling.Utf8StringMarshaller",
     };
 
+    public static Option<string> Utf16StringMarshallerNameOption { get; } = new("--utf16-string-marshaller")
+    {
+        Description = "指定 const char16_t* 参数使用的自定义 marshaller 类型名。",
+        DefaultValueFactory = _ => "global::System.Runtime.InteropServices.Marshalling.Utf16StringMarshaller",
+    };
+
+    public static Option<string> ReturnUtf16StringMarshallerNameOption { get; } = new("--return-utf16-string-marshaller")
+    {
+        Description = "指定 const char16_t* 返回值使用的自定义 marshaller 类型名。",
+        DefaultValueFactory = _ => "global::System.Runtime.InteropServices.Marshalling.Utf16StringMarshaller",
+    };
+
     public static Option<bool> FourByteBooleanOption { get; } = new("--four-byte-boolean")
     {
         Description = "指定 bool 按 4 字节封送。未指定时按 1 字节封送。",
@@ -177,6 +189,8 @@ public sealed partial record class CCommandOptions
         yield return HeaderOption;
         yield return StringMarshallerNameOption;
         yield return ReturnStringMarshallerNameOption;
+        yield return Utf16StringMarshallerNameOption;
+        yield return ReturnUtf16StringMarshallerNameOption;
         yield return FourByteBooleanOption;
 
         yield return SafeHandleBaseTypeOption;

@@ -178,7 +178,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options) : C
             return "char";
 
         if (!_buildingSignalParameter && IsConstQStringReference(shape))
-            return "const char*";
+            return "const char16_t*";
 
         // 指针/引用形态的 QString：出参语义，降级为裸指针，不做内容封送
         if (shape.kind is CXTypeKind.CXType_Pointer && IsQString(Canonical(shape.PointeeType)))
@@ -197,8 +197,11 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options) : C
     protected override string BuildToCppExpression(string name, CXType canonical, string cType, string cppType)
     {
         var shape = Canonical(canonical);
-        if (IsQString(shape) || IsConstQStringReference(shape))
+        if (IsQString(shape))
             return $"QString::fromUtf8({name})";
+
+        if (IsConstQStringReference(shape))
+            return $"QString::fromUtf16({name})";
 
         // QString* 是出参：不做内容封送，只把裸指针还原成 QString*（库会往里写）
         if (shape.kind is CXTypeKind.CXType_Pointer && IsQString(Canonical(shape.PointeeType)))

@@ -43,6 +43,16 @@ public interface ICBindingGeneratorOptions
     /// </remarks>
     string SafeHandleBaseType => "global::System.Runtime.InteropServices.SafeHandle";
 
+    /// <summary>
+    /// UTF-16 字符串参数封送器名称。
+    /// </summary>
+    string Utf16StringMarshallerName => "global::System.Runtime.InteropServices.Marshalling.Utf16StringMarshaller";
+
+    /// <summary>
+    /// UTF-16 字符串返回值封送器名称。
+    /// </summary>
+    string ReturnUtf16StringMarshallerName => Utf16StringMarshallerName;
+
 
     /// <summary>
     /// NativeTypeNameAttribute 的名称 <br/>

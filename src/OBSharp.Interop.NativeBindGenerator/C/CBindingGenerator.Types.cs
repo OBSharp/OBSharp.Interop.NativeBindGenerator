@@ -112,6 +112,18 @@ public partial class CBindingGenerator
                 spelling);
         }
 
+        if (usage is TypeUsage.Parameter or TypeUsage.Return
+            && (pointee.IsConstQualified || canonicalPointee.IsConstQualified)
+            && canonicalPointee.kind is CXTypeKind.CXType_Char16)
+        {
+            return new(
+                "string?",
+                CharMarshalling(usage is TypeUsage.Return
+                    ? options.ReturnUtf16StringMarshallerName
+                    : options.Utf16StringMarshallerName),
+                spelling);
+        }
+
         if (usage is TypeUsage.Field)
             return new("nint", [], spelling);
 

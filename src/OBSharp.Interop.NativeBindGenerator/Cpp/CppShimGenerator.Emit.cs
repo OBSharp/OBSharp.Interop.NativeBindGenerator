@@ -137,6 +137,9 @@ public partial class CppShimGenerator
         writer.WriteLine("#pragma once");
         writer.WriteLine();
         writer.WriteLine("#include <stdint.h>");
+        writer.WriteLine("#if !defined(__cplusplus)");
+        writer.WriteLine("#include <uchar.h>");
+        writer.WriteLine("#endif");
         writer.WriteLine("#include \"" + CppShimMarshal.FileName + "\"");
         WriteExtraIncludes(writer);
         writer.WriteLine();
