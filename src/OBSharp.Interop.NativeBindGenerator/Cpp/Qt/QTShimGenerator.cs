@@ -177,6 +177,9 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options) : C
         if (IsQString(shape))
             return "char";
 
+        if (!_buildingSignalParameter && IsConstQStringReference(shape))
+            return "const char*";
+
         // 指针/引用形态的 QString：出参语义，降级为裸指针，不做内容封送
         if (shape.kind is CXTypeKind.CXType_Pointer && IsQString(Canonical(shape.PointeeType)))
             return indirect ? "void**" : "void*";
@@ -194,7 +197,7 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options) : C
     protected override string BuildToCppExpression(string name, CXType canonical, string cType, string cppType)
     {
         var shape = Canonical(canonical);
-        if (IsQString(shape))
+        if (IsQString(shape) || IsConstQStringReference(shape))
             return $"QString::fromUtf8({name})";
 
         // QString* 是出参：不做内容封送，只把裸指针还原成 QString*（库会往里写）
@@ -203,6 +206,13 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options) : C
 
         return base.BuildToCppExpression(name, canonical, cType, cppType);
     }
+
+    private bool _buildingSignalParameter;
+
+    private static bool IsConstQStringReference(CXType shape)
+        => shape.kind is CXTypeKind.CXType_LValueReference
+            && shape.PointeeType.IsConstQualified
+            && IsQString(Canonical(shape.PointeeType));
 
     // ---- 成员发现 ----
 
@@ -276,29 +286,37 @@ public sealed partial class QTShimGenerator(IQTShimGeneratorOptions options) : C
         List<string> lambdaArguments = ["user"];
 
         int count = signal.NumArguments;
-        for (int i = 0; i < count; i++)
+        _buildingSignalParameter = true;
+        try
         {
-            var argument = signal.GetArgument((uint)i);
-            if (IsPrivateSignalParameter(argument))
-                continue;
+            for (int i = 0; i < count; i++)
+            {
+                var argument = signal.GetArgument((uint)i);
+                if (IsPrivateSignalParameter(argument))
+                    continue;
 
-            var parameter = BuildParameter(argument, i);
-            if (parameter.CType is null)
-                return;
+                var parameter = BuildParameter(argument, i);
+                if (parameter.CType is null)
+                    return;
 
-            bool byValue = IsCopyableSignalParameter(argument);
-            parameters.Add(parameter);
-            cppTypes.Add(CppTypeOf(Canonical(argument.Type)));
+                bool byValue = IsCopyableSignalParameter(argument);
+                parameters.Add(parameter);
+                cppTypes.Add(CppTypeOf(Canonical(argument.Type)));
 
-            // 按值传参的 lambda 形参会触发拷贝构造 + 析构；若该类型的析构不可访问
-            // （QSessionManager 的析构是 private），连接表达式会引用私有析构（C2248）。
-            // 这类参数改用 const 引用传递，不构造也不析构
-            lambdaParameters.Add(byValue
-                ? SignalLambdaParameter(argument, cppTypes[i]) + " p" + i.ToString(CultureInfo.InvariantCulture)
-                : EnsureConstPrefix(cppTypes[i]) + "& p" + i.ToString(CultureInfo.InvariantCulture));
-            // 回调实参必须与 C 形参**同源**：形参是 void* / 句柄指针时，实参也要是同一层级的指针，
-            // 否则按值对象接不进 void*（C2664）；已是指针的实参不能再取一次地址
-            lambdaArguments.Add(SignalArgument(argument, parameter, !byValue, cppTypes[i], i));
+                // 按值传参的 lambda 形参会触发拷贝构造 + 析构；若该类型的析构不可访问
+                // （QSessionManager 的析构是 private），连接表达式会引用私有析构（C2248）。
+                // 这类参数改用 const 引用传递，不构造也不析构
+                lambdaParameters.Add(byValue
+                    ? SignalLambdaParameter(argument, cppTypes[i]) + " p" + i.ToString(CultureInfo.InvariantCulture)
+                    : EnsureConstPrefix(cppTypes[i]) + "& p" + i.ToString(CultureInfo.InvariantCulture));
+                // 回调实参必须与 C 形参**同源**：形参是 void* / 句柄指针时，实参也要是同一层级的指针，
+                // 否则按值对象接不进 void*（C2664）；已是指针的实参不能再取一次地址
+                lambdaArguments.Add(SignalArgument(argument, parameter, !byValue, cppTypes[i], i));
+            }
+        }
+        finally
+        {
+            _buildingSignalParameter = false;
         }
 
         string callbackName = UniqueSymbol(type.SymbolPrefix + "_" + snake + "_callback");
